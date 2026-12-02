@@ -9,6 +9,13 @@
 import { MultiLinestring } from './multilinestring.mjs';
 import { paper } from '../paperjs.mjs';
 import { clampDecimals, normalizeRoundingMode, formatDecimal } from '../utils/measurementFormat.mjs';
+import { attachUprightViewListeners } from '../utils/uprightViewItem.mjs';
+import {
+    pathTotalLength,
+    computePathLabelPlacementCenter,
+    syncHaloToPath,
+    RULER_LABEL_GAP_PX,
+} from '../utils/rulerPathLabel.mjs';
 
 // Segment group layout: exactly 3 children (must match ruler.mjs): halo, path, labelGroup ([strokeLabel, fillLabel])
 const SEGMENT_HALO = 0;
@@ -16,7 +23,6 @@ const SEGMENT_PATH = 1;
 const SEGMENT_LABEL_GROUP = 2;
 
 const RULER_LABEL_STROKE_PX = 3;
-const RULER_LABEL_GAP_PX = 4; // Gap between line and label in screen pixels (must match ruler.mjs)
 const DEFAULT_STROKE_WIDTH_PX = 2;
 const DEFAULT_HALO_EXTRA_PX = 2;
 const DEFAULT_LABEL_FONT_SIZE = 12;
@@ -24,34 +30,9 @@ const DEFAULT_DECIMALS = 2;
 const DEFAULT_ROUNDING_MODE = 'round';
 
 /**
- * Compute placement center for label offset above segment (constant pixel gap, zoom-aware).
- * Same math as ruler tool's _computeLabelPlacementCenter; used only by the item.
- * @param {paper.PointText} label - label with bounds set (after applyRescale)
- * @param {paper.Point} p1 - segment start point
- * @param {paper.Point} p2 - segment end point
- * @param {paper.Point} midpoint - segment midpoint
- * @param {number} gapPixels - gap in screen pixels (e.g. RULER_LABEL_GAP_PX)
- * @returns {paper.Point} placement center (midpoint if segment too short, otherwise offset above)
- */
-function computeLabelPlacementCenter(label, p1, p2, midpoint, gapPixels) {
-    const segmentDir = p2.subtract(p1);
-    const segmentLength = segmentDir.length;
-    if (segmentLength < 1e-6) return midpoint;
-
-    const normalizedDir = segmentDir.normalize();
-    const normal = new paper.Point(normalizedDir.y, -normalizedDir.x);
-    const zoomFactor = label.view.scaling.x * label.layer.scaling.x;
-    const gapPaper = gapPixels / zoomFactor;
-    const labelBounds = (label.getInternalBounds && label.getInternalBounds()) ? label.getInternalBounds() : label.bounds;
-    const labelHeight = labelBounds ? labelBounds.height : 0;
-    const offset = labelHeight / 2 + gapPaper;
-    return midpoint.add(normal.multiply(offset));
-}
-
-/**
  * Build one 3-child segment group from a path and saved measurement properties.
  * Label group counter-rotates with view (upright like PointText). Used when loading from GeoJSON.
- * @param {paper.Path} path - existing path (two segments)
+ * @param {paper.Path} path - existing path (2+ points)
  * @param {paper.Group} parentGroup - parent that will receive the segment (must be in project so labelGroup.view exists)
  * @param {Object} props - geometry.properties (lengths, units, strokeWidthPixels, haloExtraPixels, labelFontSize, etc.)
  * @param {number} index - segment index
@@ -69,12 +50,9 @@ function buildSegmentGroupFromPath(path, parentGroup, props, index) {
         ? (typeof lengths[index] === 'number' ? formatDecimal(lengths[index], decimals, roundingMode) : String(lengths[index])) + ' ' + units
         : '—';
 
-    const p1 = path.segments[0].point.clone();
-    const p2 = path.segments[1].point.clone();
-    const midpoint = p1.add(p2).divide(2);
     const fillColor = path.strokeColor || new paper.Color('black');
 
-    const haloPath = new paper.Path([p1.clone(), p2.clone()]);
+    const haloPath = new paper.Path(path.segments.map((s) => s.point.clone()));
     haloPath.strokeColor = 'white';
     haloPath.strokeCap = 'round';
     haloPath.strokeJoin = 'round';
@@ -128,27 +106,9 @@ function buildSegmentGroupFromPath(path, parentGroup, props, index) {
         strokeLabel.point = new paper.Point(0, labelHeight / 2);
         labelGroup.pivot = new paper.Point(0, labelHeight / 2);
     }
-    // Position and upright: same pass as PointText (group is in project after addChild)
     if (labelGroup.view) {
-        labelGroup.position = computeLabelPlacementCenter(fillLabel, p1, p2, midpoint, RULER_LABEL_GAP_PX).clone();
-        function handleFlip() {
-            const angle = labelGroup.view.getFlipped() ? labelGroup.view.getRotation() : 180 - labelGroup.view.getRotation();
-            labelGroup.rotate(-angle);
-            labelGroup.scale(-1, 1);
-            labelGroup.rotate(angle);
-        }
-        if (labelGroup.view.getFlipped()) {
-            handleFlip();
-        }
-        const offsetAngle = labelGroup.view.getFlipped() ? 180 - labelGroup.view.getRotation() : -labelGroup.view.getRotation();
-        labelGroup.rotate(offsetAngle);
-        labelGroup.view.on('rotate', (ev) => {
-            const angle = -ev.rotatedBy;
-            labelGroup.rotate(angle);
-        });
-        labelGroup.view.on('flip', () => {
-            handleFlip();
-        });
+        labelGroup.position = computePathLabelPlacementCenter(fillLabel, path, RULER_LABEL_GAP_PX).clone();
+        attachUprightViewListeners(labelGroup);
     }
     return group;
 }
@@ -229,13 +189,11 @@ class RulerMeasurement extends MultiLinestring {
         if (!segmentGroup || segmentGroup.children.length !== 3) return;
         const path = segmentGroup.children[SEGMENT_PATH];
         const labelGroup = segmentGroup.children[SEGMENT_LABEL_GROUP];
+        const haloPath = segmentGroup.children[SEGMENT_HALO];
         if (!path || path.segments.length < 2 || !labelGroup || labelGroup.children.length < 2) return;
         const strokeLabel = labelGroup.children[0];
         const fillLabel = labelGroup.children[1];
-        const p1 = path.segments[0].point;
-        const p2 = path.segments[1].point;
-        const distance = p1.getDistance(p2);
-        const midpoint = p1.add(p2).divide(2);
+        const distance = pathTotalLength(path);
         const ruler = this.paperItem.data.ruler || {};
         const unitsPerPixel = ruler.unitsPerPixel != null ? ruler.unitsPerPixel : 1;
         const units = ruler.units != null ? ruler.units : 'px';
@@ -268,8 +226,11 @@ class RulerMeasurement extends MultiLinestring {
             labelGroup.pivot = new paper.Point(0, labelHeight / 2);
         }
         if (fillLabel.view) {
-            labelGroup.position = computeLabelPlacementCenter(fillLabel, p1, p2, midpoint, RULER_LABEL_GAP_PX).clone();
+            labelGroup.position = computePathLabelPlacementCenter(fillLabel, path, RULER_LABEL_GAP_PX).clone();
+            attachUprightViewListeners(labelGroup);
         }
+        if (labelGroup.parent === segmentGroup) labelGroup.bringToFront();
+        syncHaloToPath(haloPath, path);
     }
 
     /**
@@ -302,8 +263,7 @@ class RulerMeasurement extends MultiLinestring {
         for (let i = 0; i < item.children.length; i++) {
             const path = this._getPathFromChild(item.children[i]);
             if (path.segments.length >= 2) {
-                const d = path.segments[0].point.getDistance(path.segments[1].point);
-                const lengthDisplay = d * unitsPerPixel;
+                const lengthDisplay = pathTotalLength(path) * unitsPerPixel;
                 lengths.push(lengthDisplay);
                 total += lengthDisplay;
             } else {

@@ -83,21 +83,21 @@ class AnnotationUITool extends ToolBase{
         this.tool.onMouseDown = ev => {
             if (this.project.overlay?.isMultiTouchNavigating?.()) return;
             if (!annotationToolPrimaryButtonDownOrUp(ev)) return;
-            this.onMouseDown(this._transformEvent(ev));
+            this.onMouseDown(ev);
         }
         this.tool.onMouseDrag = ev => {
             if (this.project.overlay?.isMultiTouchNavigating?.()) return;
             if (!annotationToolPrimaryButtonActiveDrag(ev)) return;
-            this.onMouseDrag(this._transformEvent(ev));
+            this.onMouseDrag(ev);
         }
         this.tool.onMouseMove = ev => {
             if (this.project.overlay?.isMultiTouchNavigating?.()) return;
-            this.onMouseMove(this._transformEvent(ev));
+            this.onMouseMove(ev);
         }
         this.tool.onMouseUp = ev => {
             if (this.project.overlay?.isMultiTouchNavigating?.()) return;
             if (!annotationToolPrimaryButtonDownOrUp(ev)) return;
-            this.onMouseUp(this._transformEvent(ev));
+            this.onMouseUp(ev);
         }
 
     }
@@ -337,32 +337,28 @@ class AnnotationUITool extends ToolBase{
             this._targetLayer = this.project.paperScope.project.activeLayer;
         }
     }
-    // private
-    _transformEvent(ev){
-        let matrix = this.targetMatrix;
-        let transformed = {
-            point: matrix.inverseTransform(ev.point),
-            downPoint: matrix.inverseTransform(ev.downPoint),
-            lastPoint: matrix.inverseTransform(ev.lastPoint),
-            middlePoint: matrix.inverseTransform(ev.middlePoint),
-        };
-        let deltaStart = ev.point.subtract(ev.delta);
-        transformed.delta = transformed.point.subtract(matrix.inverseTransform(deltaStart));
-
-        ev.original = {
-            point: ev.point,
-            downPoint: ev.downPoint,
-            lastPoint: ev.lastPoint,
-            middlePoint: ev.middlePoint,
-            delta: ev.delta,
-            nativeEvent: ev.event,
-        };
-
-        Object.assign(ev, transformed);
-
-        return ev;
+    /**
+     * Convert a Paper project-space point into the target layer's local (image) coordinates.
+     * Use for writing geometry onto items parented under the tiled-image / viewport layer.
+     * Hit-tests and Paper ToolEvents stay in project space.
+     * @param {paper.Point} projectPoint
+     * @returns {paper.Point}
+     */
+    toLayerPoint(projectPoint){
+        return this.targetMatrix.inverseTransform(projectPoint);
     }
-        
+
+    /**
+     * Map a project-space drag delta into target-layer local coordinates.
+     * @param {paper.Point} projectPoint - Current event point in project space.
+     * @param {paper.Point} projectDelta - Event delta in project space.
+     * @returns {paper.Point}
+     */
+    toLayerDelta(projectPoint, projectDelta){
+        const from = projectPoint.subtract(projectDelta);
+        return this.toLayerPoint(projectPoint).subtract(this.toLayerPoint(from));
+    }
+
 }
 export{AnnotationUITool};
 

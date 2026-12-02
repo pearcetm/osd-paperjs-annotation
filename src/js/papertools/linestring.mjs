@@ -163,7 +163,7 @@ class LinestringTool extends PolygonTool{
             //if hitResult is a stroke, add a point (unless in erase mode):
             else if(hitResult.type=='stroke' && !this.eraseMode){
                 let insertIndex = hitResult.location.index +1;
-                hitResult.item.insert(insertIndex, ev.point);
+                hitResult.item.insert(insertIndex, this.toLayerPoint(ev.point));
                 this._geometryMutatedThisPress = true;
             }
         }
@@ -175,7 +175,7 @@ class LinestringTool extends PolygonTool{
 
     
     onMouseMove(ev){
-        this.cursor.position=ev.original.point;
+        this.cursor.position=ev.point;
 
         let hitResult = this.item?.hitTest(ev.point,{fill:false,stroke:true,segments:true,tolerance:this.getTolerance(5)})
         if(hitResult){
@@ -192,7 +192,7 @@ class LinestringTool extends PolygonTool{
     }
     
     onMouseDrag(ev){
-        this.cursor.position=ev.original.point;
+        this.cursor.position=ev.point;
         
         PolygonTool.prototype.onMouseDrag.call(this, ev);
         let dr = this.drawing();
@@ -228,7 +228,7 @@ class LinestringTool extends PolygonTool{
     startNewPath(ev){
         this.finishCurrentPath();
         this.drawingGroup.removeChildren();
-        this.drawingGroup.addChild(new paper.Path([ev.point]));
+        this.drawingGroup.addChild(new paper.Path([this.toLayerPoint(ev.point)]));
         // this.drawing = {path:this.drawingGroup.lastChild, index: 1};
         this.drawingGroup.visible=true;
         this.drawingGroup.selected=true;

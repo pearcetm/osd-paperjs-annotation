@@ -118,7 +118,8 @@ class EllipseTool extends AnnotationUITool{
             this.itemToCreate.initializeGeoJSONFeature('Point', 'Ellipse');
             this.refreshItems();
             
-            let r=new paper.Path.Ellipse(ev.point,ev.point);
+            const layerPoint = this.toLayerPoint(ev.point);
+            let r=new paper.Path.Ellipse(layerPoint,layerPoint);
             this.creating = r;
             this.item.removeChildren();
             this.item.addChild(r);
@@ -151,6 +152,8 @@ class EllipseTool extends AnnotationUITool{
     onMouseDrag(ev){
         let currPt;
         let center = this.item.bounds.center;
+        const layerPoint = this.toLayerPoint(ev.point);
+        const layerDown = this.toLayerPoint(ev.downPoint);
         if(this.mode=='creating'){
             let angle = -(this.item.view.getRotation() + this.item.layer.getRotation());
             if(this.item.view.getFlipped()){
@@ -158,23 +161,23 @@ class EllipseTool extends AnnotationUITool{
             }
             
             if(ev.modifiers.command || ev.modifiers.control){
-                let delta = ev.point.subtract(ev.downPoint);
+                let delta = layerPoint.subtract(layerDown);
                 let axes = [[1,1],[1,-1],[-1,-1],[-1,1]].map(p=>new paper.Point(p[0],p[1]).rotate(angle));
                 let closestAxis = axes.sort( (a, b) => a.dot(delta) - b.dot(delta))[0];
                 let proj = delta.project(closestAxis);
-                currPt = ev.downPoint.add(proj);
+                currPt = layerDown.add(proj);
             } else {
-                currPt = ev.point;
+                currPt = layerPoint;
             }
             
-            let r=new paper.Rectangle(ev.downPoint.rotate(-angle,center),currPt.rotate(-angle, center));
+            let r=new paper.Rectangle(layerDown.rotate(-angle,center),currPt.rotate(-angle, center));
             let ellipse = new paper.Path.Ellipse(r); 
             ellipse.rotate(angle, center);
             this.item.children[0].set({segments: ellipse.segments});
             ellipse.remove();
 
         } else if(this.mode=='segment-drag'){
-            let dragdelta = ev.point.subtract(this.points.opposite);
+            let dragdelta = layerPoint.subtract(this.points.opposite);
             let axis = this.points.drag.subtract(this.points.opposite);
             let proj = dragdelta.project(axis);
             let angle = axis.angle;
@@ -201,17 +204,17 @@ class EllipseTool extends AnnotationUITool{
             }
 
         } else if(this.mode == 'fill-drag') {
-            this.item.translate(ev.delta);
+            this.item.translate(this.toLayerDelta(ev.point, ev.delta));
             return;
         } else{
-            this.setCursorPosition(ev.original.point);
+            this.setCursorPosition(ev.point);
             return;
         }
         this.setCursorPosition(this.targetLayer.matrix.transform(currPt));
         
     }
     onMouseMove(ev){
-        this.setCursorPosition(ev.original.point);
+        this.setCursorPosition(ev.point);
         if(this.mode == 'modifying'){
             let hitResult = this.item.hitTest(ev.point,{fill:false,stroke:false,segments:true,tolerance:this.getTolerance(5)});
             if(hitResult){

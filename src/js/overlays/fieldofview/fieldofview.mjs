@@ -232,11 +232,10 @@ class FieldOfViewOverlay extends ViewerOverlayBase {
     /**
      * Same tolerance convention as {@link ToolBase#getTolerance} (screen px → project units).
      * @param {paper.View} view
-     * @param {paper.Layer} layer
+     * @param {paper.Layer} [_layer] unused; kept for call-site compatibility
      */
-    _fovHitTolerance(view, layer) {
-        const scale = layer.scaling?.x || 1;
-        return 5 / scale / view.getZoom();
+    _fovHitTolerance(view, _layer) {
+        return 5 / view.getZoom();
     }
 
     /**

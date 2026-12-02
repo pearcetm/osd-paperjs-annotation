@@ -36,6 +36,14 @@
  * 
  */
 
-let _paper = paper;
+// Non-bundled hosts: Paper must already be on globalThis (classic <script>, e.g. paper-full 0.17).
+// Webpack aliases this module to paperjs.bundle.mjs, which imports paper-core from npm.
+const paper = globalThis.paper;
+if (!paper) {
+    throw new Error(
+        'Paper.js must be loaded before importing osd-paperjs-annotation ESM sources ' +
+        '(e.g. a classic <script> for paper-full 0.17). Bundled builds use paperjs.bundle.mjs instead.'
+    );
+}
 
-export { _paper as paper };
+export { paper };

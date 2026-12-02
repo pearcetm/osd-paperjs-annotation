@@ -121,12 +121,14 @@ class ToolBase{
         // centrally even if the tool changes internal modes without full deactivation.
         this._overlayCursorOwnedClasses = new Set();
     }
-    getTolerance(pixels, item = null){
-        if(!item){
-            item = this.item;
-        }
-        const scalefactor = item?.layer.scaling.x || 1;
-        return pixels / scalefactor / this.project.getZoom();
+    /**
+     * Convert screen pixels to Paper project-space hit-test tolerance.
+     * Paper 0.13+ expects tolerance in project coordinates and maps it through item matrices.
+     * @param {number} pixels
+     * @returns {number}
+     */
+    getTolerance(pixels){
+        return pixels / this.project.getZoom();
     }
     /**
      * Check if the tool is active.

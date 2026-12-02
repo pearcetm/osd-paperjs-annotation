@@ -13,6 +13,10 @@ module.exports = {
                 __dirname,
                 'src/js/utils/addcss.bundle.mjs',
             ),
+            [path.resolve(__dirname, 'src/js/paperjs.mjs')]: path.resolve(
+                __dirname,
+                'src/js/paperjs.bundle.mjs',
+            ),
         },
     },
     output:{
@@ -54,14 +58,6 @@ module.exports = {
                 options: {
                     type: "module",
                     imports: "default openseadragon OpenSeadragon",
-                },
-            },
-            {
-                test: require.resolve("./src/js/paperjs.mjs"),
-                loader: "imports-loader",
-                options: {
-                    type: "module",
-                    imports: "default paper/dist/paper-core.min.js paper",
                 },
             },
             {

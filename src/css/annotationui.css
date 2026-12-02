@@ -348,6 +348,47 @@ body.annotation-ui-noselect{
     font-size: 12px;
     line-height: 1.35;
 }
+.osd-paperjs-annotation .dropdown.ruler-toolbar .ruler-draw-mode-toggle{
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    flex: 0 0 auto;
+    padding: 1px;
+    border: 1px solid rgba(0,0,0,0.18);
+    border-radius: 8px;
+    background: #f0f0f0;
+}
+.osd-paperjs-annotation .dropdown.ruler-toolbar .ruler-draw-mode-btn{
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 1.6rem;
+    min-height: 1.6rem;
+    padding: 3px;
+    border: none;
+    border-radius: 6px;
+    background: transparent;
+    color: #666;
+    cursor: pointer;
+}
+.osd-paperjs-annotation .dropdown.ruler-toolbar .ruler-draw-mode-btn:hover:not(.active):not([aria-pressed="true"]){
+    background: #e4e4e4;
+    color: #111;
+}
+.osd-paperjs-annotation .dropdown.ruler-toolbar .ruler-draw-mode-btn.active,
+.osd-paperjs-annotation .dropdown.ruler-toolbar .ruler-draw-mode-btn[aria-pressed="true"]{
+    background: #111;
+    color: #fff;
+    box-shadow: none;
+}
+.osd-paperjs-annotation .dropdown.ruler-toolbar .ruler-draw-mode-btn:disabled{
+    opacity: 1;
+    cursor: default;
+}
+.osd-paperjs-annotation .dropdown.ruler-toolbar .ruler-draw-mode-toggle.ruler-mode-locked{
+    border-style: dashed;
+    pointer-events: none;
+}
 .osd-paperjs-annotation .dropdown.ruler-toolbar .ruler-length-row{
     display: flex;
     align-items: center;
@@ -356,6 +397,38 @@ body.annotation-ui-noselect{
 }
 .osd-paperjs-annotation .dropdown.ruler-toolbar .ruler-length-value{
     font-variant-numeric: tabular-nums;
+}
+.osd-paperjs-annotation .dropdown.ruler-toolbar .ruler-finish-actions{
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    flex: 0 0 auto;
+}
+.osd-paperjs-annotation .dropdown.ruler-toolbar .ruler-finish-actions.hidden{
+    display: none;
+}
+.osd-paperjs-annotation .dropdown.ruler-toolbar .ruler-finish-btn,
+.osd-paperjs-annotation .dropdown.ruler-toolbar .ruler-cancel-btn{
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 1.6rem;
+    min-height: 1.6rem;
+    padding: 3px;
+    border: 1px solid rgba(0,0,0,0.18);
+    border-radius: 6px;
+    background: #fff;
+    color: #333;
+    cursor: pointer;
+}
+.osd-paperjs-annotation .dropdown.ruler-toolbar .ruler-finish-btn:hover:not(:disabled),
+.osd-paperjs-annotation .dropdown.ruler-toolbar .ruler-cancel-btn:hover:not(:disabled){
+    background: #f0f0f0;
+    color: #111;
+}
+.osd-paperjs-annotation .dropdown.ruler-toolbar .ruler-finish-btn:disabled{
+    opacity: 0.4;
+    cursor: not-allowed;
 }
 .osd-paperjs-annotation .dropdown.ruler-toolbar .ruler-details-toggle{
     display: flex;

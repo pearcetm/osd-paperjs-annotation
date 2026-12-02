@@ -17,7 +17,7 @@ import {
     OVERLAY_POINTER_CLAIM,
     OVERLAY_POINTER_MISS,
 } from '../overlay-pointer-router.mjs';
-import { findViewerRulerRoot, refreshSegmentLabel, VIEWER_RULER_KIND } from './ruler-segment.mjs';
+import { refreshSegmentLabel, VIEWER_RULER_KIND } from './ruler-segment.mjs';
 import { RulerOverlayTool } from './ruler-tool.mjs';
 
 function ensureNamedToolLayer(paperScope) {
@@ -336,8 +336,7 @@ class RulerOverlay extends ViewerOverlayBase {
         }
 
         const pt = this._projectPointFromClientEvent(ev);
-        const measurement = this.tool.hitTestMeasurementAtProjectPoint(pt)
-            || this._hitTestMeasurementOnLayer(pt);
+        const measurement = this.tool.hitTestMeasurementAtProjectPoint(pt);
         if (!measurement) return OVERLAY_POINTER_MISS;
 
         this.beginModify(measurement);
@@ -348,8 +347,7 @@ class RulerOverlay extends ViewerOverlayBase {
         if (this._destroyed) return OVERLAY_POINTER_MISS;
 
         const pt = this._projectPointFromClientEvent(ev);
-        const measurement = this.tool.hitTestMeasurementAtProjectPoint(pt)
-            || this._hitTestMeasurementOnLayer(pt);
+        const measurement = this.tool.hitTestMeasurementAtProjectPoint(pt);
         if (!measurement) return OVERLAY_POINTER_MISS;
 
         openOverlayContextMenu({
@@ -377,19 +375,6 @@ class RulerOverlay extends ViewerOverlayBase {
             ],
         });
         return OVERLAY_POINTER_CLAIM;
-    }
-
-    _hitTestMeasurementOnLayer(projectPoint) {
-        const layer = this.getDropTargetLayer();
-        if (!layer || !projectPoint) return null;
-        const hit = layer.hitTest(projectPoint, {
-            fill: true,
-            stroke: true,
-            segments: true,
-            tolerance: 8,
-            match: (hr) => Boolean(findViewerRulerRoot(hr.item)),
-        });
-        return hit ? findViewerRulerRoot(hit.item) : null;
     }
 
     destroy() {

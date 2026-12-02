@@ -73,8 +73,23 @@ import { ensureAnnotationUIStyles } from './utils/annotationUIStyles.mjs';
 
 Object.defineProperty(paper.Item.prototype, 'displayName', displayNamePropertyDef());
 Object.defineProperty(paper.Item.prototype, 'featureCollection', featureCollectionPropertyDef());
-Object.defineProperty(paper.TextItem.prototype, 'content', textItemContentPropertyDef());
 Object.defineProperty(paper.Project.prototype, 'descendants', descendantsDefProject());
+
+// Paper 0.15+ stores text on TextItem#story. The content bean forwards to
+// story.getContent/setContent (not TextItem#setContent), so wrap the property:
+// keep Paper's getter, emit content-changed after set (PointText refreshTextOffset).
+{
+    const contentDesc = Object.getOwnPropertyDescriptor(paper.TextItem.prototype, 'content');
+    Object.defineProperty(paper.TextItem.prototype, 'content', {
+        get: contentDesc.get,
+        set: function (content) {
+            contentDesc.set.call(this, content);
+            this.emit('content-changed');
+        },
+        enumerable: contentDesc.enumerable,
+        configurable: true,
+    });
+}
 
 //extend remove function to emit events for GeoJSON type annotation objects
 let origRemove=paper.Item.prototype.remove;
@@ -1205,25 +1220,4 @@ function getInsertChildrenDef(){
     }
     insertChildren.original = origInsertChildren;
     return insertChildren;
-}
-
-/**
- * Define the fill opacity property for a paper style object.
- *  @private
- *  @returns {object} The property descriptor object with the following properties:
- * - get: A function that returns the text of the item.
- * - set: A function that sets the text of the item and causes the 'content-changed' event to be fired.
- */
-function textItemContentPropertyDef(){
-    let _set = paper.TextItem.prototype._setContent || Object.getOwnPropertyDescriptor(paper.TextItem.prototype, 'content').set;
-    paper.TextItem.prototype._setContent = _set;
-    return{
-        get: function() {
-            return this._content;
-        },
-        set: function(content) {
-            _set.call(this, content);
-            this.emit('content-changed');
-        },
-    }
 }

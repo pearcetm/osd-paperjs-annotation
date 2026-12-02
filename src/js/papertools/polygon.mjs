@@ -210,6 +210,7 @@ class PolygonTool extends AnnotationUITool{
         }
         
         let hitResult = (dr&&dr.path ||this.item).hitTest(ev.point,{fill:false,stroke:true,segments:true,tolerance:this.getTolerance(5)})
+        const layerPoint = this.toLayerPoint(ev.point);
         if(hitResult){
             //if erasing and hitResult is a segment, hitResult.segment.remove()
             if(hitResult.type=='segment' && this.eraseMode){
@@ -223,17 +224,18 @@ class PolygonTool extends AnnotationUITool{
             //if hitResult is a stroke, add a point:
             else if(hitResult.type=='stroke'){
                 let insertIndex = hitResult.location.index +1;
-                let ns = hitResult.item.insert(insertIndex, ev.point);
+                hitResult.item.insert(insertIndex, layerPoint);
                 this._markIfHitMutatesSelectedItem(hitResult);
             }
         }
         else if(dr){ //already drawing, add point to the current path object
-            if(ev.point.subtract(dr.path.lastSegment).length<(5/this.project.getZoom())) return;
-            dr.path.add(ev.point);
+            const lastProj = this.targetMatrix.transform(dr.path.lastSegment.point);
+            if(ev.point.getDistance(lastProj) < this.getTolerance(5)) return;
+            dr.path.add(layerPoint);
         }
         else{ //not drawing yet, but start now!
             this.drawingGroup.removeChildren();
-            this.drawingGroup.addChild(new paper.Path([ev.point]));
+            this.drawingGroup.addChild(new paper.Path([layerPoint]));
             this.drawingGroup.visible=true;
             this.drawingGroup.selected=true;
             this.drawingGroup.selectedColor= this.eraseMode ? 'red' : null;
@@ -278,11 +280,12 @@ class PolygonTool extends AnnotationUITool{
     }
     onMouseDrag(ev){
         let dr = this.drawing();
+        const layerDelta = this.toLayerDelta(ev.point, ev.delta);
         if(dr){
-            dr.path.add(ev.point)
+            dr.path.add(this.toLayerPoint(ev.point));
         }
         else if (this.draggingSegment){
-            this.draggingSegment.point = this.draggingSegment.point.add(ev.delta);
+            this.draggingSegment.point = this.draggingSegment.point.add(layerDelta);
         }
     }
     /**

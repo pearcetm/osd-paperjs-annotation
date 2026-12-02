@@ -161,7 +161,11 @@ class ScalebarOverlay extends ViewerOverlayBase {
         const viewEl = view.element;
         const rect = viewEl.getBoundingClientRect();
         const point = view.viewToProject(new paper.Point(ev.clientX - rect.left, ev.clientY - rect.top));
-        const hit = this._group.hitTest(point, { fill: true, stroke: true, tolerance: 4 });
+        const hit = this._group.hitTest(point, {
+            fill: true,
+            stroke: true,
+            tolerance: 4 / (view.getZoom() || 1),
+        });
         if (!hit) return OVERLAY_POINTER_MISS;
 
         const panelOpen = !!this._host.isPanelOpen?.();

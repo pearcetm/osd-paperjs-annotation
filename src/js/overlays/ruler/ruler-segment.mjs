@@ -1,10 +1,18 @@
 /**
- * Shared visual helpers for two-point ruler segment groups (halo, path, label).
- * Used by the convenience RulerOverlay tool; toolkit RulerTool can adopt later.
+ * Shared visual helpers for ruler segment groups (halo, path, label).
+ * Used by the convenience RulerOverlay tool and path-length placement.
  */
 
 import { paper } from '../../paperjs.mjs';
 import { formatDecimal } from '../../utils/measurementFormat.mjs';
+import { attachUprightViewListeners } from '../../utils/uprightViewItem.mjs';
+import {
+    pathTotalLength,
+    computePathLabelPlacementCenter,
+    syncHaloToPath,
+    RULER_LABEL_GAP_PX,
+    ZERO_LENGTH_EPSILON,
+} from '../../utils/rulerPathLabel.mjs';
 
 export const SEGMENT_HALO = 0;
 export const SEGMENT_PATH = 1;
@@ -13,13 +21,11 @@ export const SEGMENT_LABEL_GROUP = 2;
 export const VIEWER_RULER_KIND = 'viewerRuler';
 
 const LABEL_FONT_SIZE = 12;
-const LABEL_GAP_PX = 4;
 const LABEL_STROKE_PX = 3;
 const STROKE_WIDTH_PX = 2;
 const HALO_EXTRA_PX = 2;
-const ZERO_LENGTH_EPSILON = 1e-6;
 
-export { ZERO_LENGTH_EPSILON };
+export { ZERO_LENGTH_EPSILON, pathTotalLength };
 
 /**
  * @param {paper.Item|null|undefined} child
@@ -80,24 +86,15 @@ export function formatRulerDistance(distancePaper, scale) {
 }
 
 /**
+ * @deprecated Prefer computePathLabelPlacementCenter for N-point paths.
  * @param {paper.PointText} label
  * @param {paper.Point} p1
  * @param {paper.Point} p2
  * @param {paper.Point} midpoint
  */
 export function computeLabelPlacementCenter(label, p1, p2, midpoint) {
-    const segmentDir = p2.subtract(p1);
-    const segmentLength = segmentDir.length;
-    if (segmentLength < ZERO_LENGTH_EPSILON) return midpoint;
-
-    const normalizedDir = segmentDir.normalize();
-    const normal = new paper.Point(normalizedDir.y, -normalizedDir.x);
-    const zoomFactor = (label.view?.scaling?.x || 1) * (label.layer?.scaling?.x || 1);
-    const gapPaper = LABEL_GAP_PX / (zoomFactor || 1);
-    const labelBounds = (label.getInternalBounds && label.getInternalBounds()) ? label.getInternalBounds() : label.bounds;
-    const labelHeight = labelBounds ? labelBounds.height : 0;
-    const offset = labelHeight / 2 + gapPaper;
-    return midpoint.add(normal.multiply(offset));
+    const tempPath = new paper.Path({ segments: [p1, p2], insert: false });
+    return computePathLabelPlacementCenter(label, tempPath, RULER_LABEL_GAP_PX) || midpoint;
 }
 
 /**
@@ -115,12 +112,9 @@ export function refreshSegmentLabel(segmentGroup, scale, distanceOverride) {
 
     const strokeLabel = labelGroup.children[0];
     const fillLabel = labelGroup.children[1];
-    const p1 = path.segments[0].point;
-    const p2 = path.segments[1].point;
     const distance = (typeof distanceOverride === 'number' && Number.isFinite(distanceOverride))
         ? distanceOverride
-        : p1.getDistance(p2);
-    const midpoint = p1.add(p2).divide(2);
+        : pathTotalLength(path);
     const formatted = formatRulerDistance(distance, scale);
     const fillColor = path.strokeColor || new paper.Color('black');
 
@@ -151,13 +145,10 @@ export function refreshSegmentLabel(segmentGroup, scale, distanceOverride) {
         strokeLabel.point = new paper.Point(0, labelHeight / 2);
         labelGroup.pivot = new paper.Point(0, labelHeight / 2);
     }
-    labelGroup.position = computeLabelPlacementCenter(fillLabel, p1, p2, midpoint).clone();
-
-    if (haloPath instanceof paper.Path && haloPath.segments.length === path.segments.length) {
-        path.segments.forEach((seg, i) => {
-            haloPath.segments[i].point = seg.point.clone();
-        });
-    }
+    labelGroup.position = computePathLabelPlacementCenter(fillLabel, path, RULER_LABEL_GAP_PX).clone();
+    attachUprightViewListeners(labelGroup);
+    if (labelGroup.parent === segmentGroup) labelGroup.bringToFront();
+    syncHaloToPath(haloPath, path);
 }
 
 /**
@@ -230,6 +221,8 @@ export function wrapViewerRulerMeasurement(segmentGroup) {
     wrap.data = { kind: VIEWER_RULER_KIND, schemaVersion: 1 };
     wrap.applyMatrix = false;
     wrap.addChild(segmentGroup);
+    const labelGroup = segmentGroup?.children?.[SEGMENT_LABEL_GROUP];
+    if (labelGroup) attachUprightViewListeners(labelGroup);
     return wrap;
 }
 

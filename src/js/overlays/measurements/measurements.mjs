@@ -197,9 +197,24 @@ class MeasurementsOverlay extends ViewerOverlayBase {
             gearBtn.appendChild(makeFaIcon('fa-gear'));
         }
 
+        const linearBtn = el.querySelector('.mo-draw-linear');
+        const curveBtn = el.querySelector('.mo-draw-curve');
+        if (linearBtn && !linearBtn.querySelector('svg')) linearBtn.appendChild(makeFaIcon('fa-minus'));
+        if (curveBtn && !curveBtn.querySelector('svg')) curveBtn.appendChild(makeFaIcon('fa-ruler-curve'));
+
+        el.querySelector('.mo-draw-mode-toggle')?.addEventListener('click', (e) => {
+            const btn = e.target?.closest?.('button[data-mode]');
+            if (!btn || btn.disabled) return;
+            e.preventDefault();
+            e.stopPropagation();
+            const mode = btn.dataset.mode === 'multi' ? 'multi' : 'linear';
+            this.ruler?.tool?.setDrawMode?.(mode);
+            this._syncDrawModeToggle();
+        });
         el.querySelector('.mo-new')?.addEventListener('click', (e) => {
             e.preventDefault();
             e.stopPropagation();
+            this._syncDrawModeToTool();
             this.ruler?.startNew();
             this._panelState = 'openMeasuring';
             this._syncDialogChrome();
@@ -207,7 +222,9 @@ class MeasurementsOverlay extends ViewerOverlayBase {
         el.querySelector('.mo-cancel')?.addEventListener('click', (e) => {
             e.preventDefault();
             e.stopPropagation();
-            this.ruler?.finishMeasuring();
+            // Discard in-progress create (do not commit multi-segment via Done path)
+            this.ruler?.tool?.cancelCreating?.();
+            this.ruler?.notifyToolIdle?.();
             this._panelState = 'openIdle';
             this._syncDialogChrome();
         });
@@ -272,6 +289,7 @@ class MeasurementsOverlay extends ViewerOverlayBase {
 
         el.addEventListener('mousemove', (ev) => ev.stopPropagation());
         el.classList.add('hidden');
+        this._syncDrawModeToggle();
         this._syncScalebarToggle();
         this._syncSettingsFields();
         this._setSettingsExpanded(false);
@@ -287,16 +305,60 @@ class MeasurementsOverlay extends ViewerOverlayBase {
         this._positionDialog();
     }
 
+    _getSelectedDrawMode() {
+        const active = this.dialog?.querySelector('.mo-draw-mode-toggle button.active, .mo-draw-mode-toggle button[aria-pressed="true"]');
+        return active?.dataset?.mode === 'multi' ? 'multi' : 'linear';
+    }
+
+    _syncDrawModeToTool() {
+        this.ruler?.tool?.setDrawMode?.(this._getSelectedDrawMode());
+    }
+
+    _syncDrawModeToggle() {
+        if (!this.dialog) return;
+        const mode = this.ruler?.tool?.getDrawMode?.() || this._getSelectedDrawMode();
+        const linear = mode !== 'multi';
+        const linearBtn = this.dialog.querySelector('.mo-draw-linear');
+        const curveBtn = this.dialog.querySelector('.mo-draw-curve');
+        linearBtn?.classList.toggle('active', linear);
+        curveBtn?.classList.toggle('active', !linear);
+        linearBtn?.setAttribute('aria-pressed', linear ? 'true' : 'false');
+        curveBtn?.setAttribute('aria-pressed', linear ? 'false' : 'true');
+    }
+
     _syncDialogChrome() {
         if (!this.dialog) return;
         const kind = this.ruler?.getSessionKind?.() || 'idle';
-        // Single primary slot: New | Cancel (creating) | Done (modifying)
-        this.dialog.querySelector('.mo-new')?.classList.toggle('hidden', kind !== 'idle');
-        this.dialog.querySelector('.mo-cancel')?.classList.toggle('hidden', kind !== 'creating');
-        this.dialog.querySelector('.mo-done')?.classList.toggle('hidden', kind !== 'modifying');
+        // Idle New|Clear; creating Cancel|Done; modifying Done|Clear — same two-slot footprint.
+        const actions = this.dialog.querySelector('.mo-ruler-actions');
+        if (actions) {
+            actions.classList.toggle('mo-state-idle', kind === 'idle');
+            actions.classList.toggle('mo-state-creating', kind === 'creating');
+            actions.classList.toggle('mo-state-modifying', kind === 'modifying');
+        }
+        this._setRulerActionVisible('.mo-new', kind === 'idle');
+        this._setRulerActionVisible('.mo-cancel', kind === 'creating');
+        this._setRulerActionVisible('.mo-done', kind === 'creating' || kind === 'modifying');
+        this._setRulerActionVisible('.mo-clear', kind === 'idle' || kind === 'modifying');
+        const modeLocked = kind !== 'idle';
+        const modeToggle = this.dialog.querySelector('.mo-draw-mode-toggle');
+        modeToggle?.classList.toggle('mo-mode-locked', modeLocked);
+        this.dialog.querySelectorAll('.mo-draw-mode-toggle button').forEach((btn) => {
+            btn.disabled = modeLocked;
+        });
+        this._syncDrawModeToggle();
         this._syncClearEnabled();
         this._syncScalebarToggle();
         this._syncMppWarning();
+    }
+
+    _setRulerActionVisible(selector, visible) {
+        const btn = this.dialog?.querySelector(selector);
+        if (!btn) return;
+        btn.classList.toggle('mo-reserve-hidden', !visible);
+        btn.setAttribute('aria-hidden', visible ? 'false' : 'true');
+        if (visible) btn.removeAttribute('tabindex');
+        else btn.setAttribute('tabindex', '-1');
     }
 
     _syncClearEnabled() {

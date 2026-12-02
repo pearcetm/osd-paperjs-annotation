@@ -2,13 +2,18 @@
 
 This project combines the [OpenSeadragon](https://openseadragon.github.io/) zoomable image viewer with [PaperJS](http://paperjs.org/)-based annotations drawn into a synced zoomable overlay.
 
+**Requires Paper.js 0.17.** Two supported ways to load it:
+
+1. **Bundled (`dist/main.js` / webpack):** Paper core is included via the npm `paper` dependency (`paperjs.bundle.mjs`).
+2. **Classic script + ESM sources:** Load Paper 0.17 onto `globalThis` first (e.g. a `<script>` for `paper-full`), then import modules from `src/`. The [sample pages](https://pearcetm.github.io/osd-paperjs-annotation/demo/) use this path; it is a valid embedding option, not demo-only.
+
 ## Quick start guide:
 
 To get started with a basic overlay, only a couple lines of code are needed.
 
 ```
-// import the PaperOverlay object. You need to be using a JavaScript module.
-// if paper.js is not already included, it will be automatically loaded during import
+// Classic script + ESM: load Paper 0.17 (e.g. paper-full) before this import.
+// Bundled dist/main.js already includes paper-core — use that entry instead if you prefer.
 import { PaperOverlay } from './src/js/paper-overlay.mjs';
 
 // viewer creation, get reference to a TiledImage

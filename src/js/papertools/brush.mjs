@@ -149,9 +149,9 @@ import { makeFaIcon } from '../utils/faIcon.mjs';
             this.refreshItems();
         }
         
-        this.cursor.position=ev.original.point;
+        this.cursor.position=ev.point;
 
-        let path = new paper.Path([ev.point]);
+        let path = new paper.Path([this.toLayerPoint(ev.point)]);
         path.mode = this.eraseMode ? 'erase' : 'draw';
         path.radius = this.radius/this.project.getZoom();
 
@@ -172,12 +172,12 @@ import { makeFaIcon } from '../utils/faIcon.mjs';
         this.modifyArea();
     }
     onMouseMove(ev){
-        this.cursor.position=ev.original.point;
+        this.cursor.position=ev.point;
     }
     onMouseDrag(ev){
-        this.cursor.position=ev.original.point;
+        this.cursor.position=ev.point;
         if(this.item){
-            this.pathGroup.lastChild.add(ev.point);
+            this.pathGroup.lastChild.add(this.toLayerPoint(ev.point));
             this.pathGroup.lastChild.smooth({ type: 'continuous' })
         }
     }

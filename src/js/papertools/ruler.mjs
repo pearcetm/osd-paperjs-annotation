@@ -41,15 +41,20 @@ import { paper } from '../paperjs.mjs';
 import { makeFaIcon } from '../utils/faIcon.mjs';
 import { clampDecimals, normalizeRoundingMode, formatDecimal } from '../utils/measurementFormat.mjs';
 import { syncNumericInputStep } from '../utils/numericInputStep.mjs';
+import { attachUprightViewListeners } from '../utils/uprightViewItem.mjs';
+import {
+    pathTotalLength,
+    computePathLabelPlacementCenter,
+    syncHaloToPath,
+    RULER_LABEL_GAP_PX,
+    ZERO_LENGTH_EPSILON,
+} from '../utils/rulerPathLabel.mjs';
 
-const ZERO_LENGTH_EPSILON = 1e-6;
 const CROSSHAIR_SIZE_PX = 8;
-const RULER_LABEL_FONT_SIZE = 12;
-const RULER_LABEL_GAP_PX = 4; // Gap between line and label in screen pixels (zoom-independent)
-const RULER_HALO_EXTRA_PX = 2; // Extra stroke width for white halo (in screen pixels, zoom-independent)
 const RULER_LABEL_STROKE_PX = 3; // Heavy white stroke for stroke-only label (background, in screen pixels, zoom-independent)
 const DEFAULT_DECIMALS = 2;
 const DEFAULT_ROUNDING_MODE = 'round';
+/** @typedef {'linear'|'multi'} RulerDrawMode */
 
 // Segment group layout: exactly 3 children (halo, path, labelGroup with [strokeLabel, fillLabel])
 const SEGMENT_HALO = 0;
@@ -57,14 +62,12 @@ const SEGMENT_PATH = 1;
 const SEGMENT_LABEL_GROUP = 2;
 
 /**
- * Ruler tool: two-point measurement. Extends AnnotationUITool only.
- * Creates segments with exactly two points (click-move-click or click-drag).
+ * Ruler tool: linear (two-point) or multi-segment measurement. One path per Measurement.
  * Line width is in screen pixels (zoom-independent via rescale).
- * Displays P1, P2, and distance in toolbar.
  *
  * Emits on project when a measurement's geometry or display changes (for list/UI sync):
  * - `ruler-measurement-updated` with payload `{ item, label?, distance? }` (item = measurement Group;
- *   label = display string; distance = length in project units). Fired after segment commit,
+ *   label = display string; distance = length in project units). Fired after commit,
  *   after endpoint/line drag edit, and when display settings (units etc.) change.
  *
  * @extends AnnotationUITool
@@ -81,10 +84,14 @@ class RulerTool extends AnnotationUITool {
         this.strokeWidthPixels = 2;
         this.haloExtraPixels = 2;
         this.labelFontSize = 12;
+        /** @type {RulerDrawMode} */
+        this.drawMode = 'linear';
         this._firstPoint = null;
         this._previewSegmentGroup = null;
         this._didDrag = false;
         this._lastMeasurement = { p1: null, p2: null, distance: null };
+        this._lastClickTime = 0;
+        this._multiDragging = false;
 
         // Selection tracking (for onSelectionChanged)
         this._currentItem = null;
@@ -134,9 +141,98 @@ class RulerTool extends AnnotationUITool {
             }
         };
 
-        // No erase or polygon; key handlers are no-ops
         this.tool.extensions.onKeyDown = () => {};
-        this.tool.extensions.onKeyUp = () => {};
+        this.tool.extensions.onKeyUp = (ev) => {
+            if (ev.key === 'escape') {
+                this.cancelDrawing();
+                return;
+            }
+            if ((ev.key === 'enter' || ev.key === 'return') && this.drawMode === 'multi' && this._previewSegmentGroup) {
+                this.finishMultiDrawing();
+            }
+        };
+    }
+
+    /**
+     * Discard in-progress preview (Esc / Cancel button).
+     */
+    cancelDrawing() {
+        this._clearPlacementState();
+        this.drawingGroup.removeChildren();
+        this.toolbarControl?.updateMeasurement?.(
+            this._lastMeasurement?.p1 ?? null,
+            this._lastMeasurement?.p2 ?? null,
+            this._lastMeasurement?.distance ?? null
+        );
+        this._updateModeAndCrosshair();
+        this._syncFinishActionsUi();
+    }
+
+    /**
+     * Finish multi-segment Curve preview (Enter / Finish button).
+     */
+    finishMultiDrawing() {
+        if (!this.canFinishMultiDrawing()) return;
+        this._finishMultiSegmentPreview();
+        this._syncFinishActionsUi();
+    }
+
+    /**
+     * True when Curve preview can commit (≥2 distinct points after dropping rubber-band).
+     * @returns {boolean}
+     */
+    canFinishMultiDrawing() {
+        if (this.drawMode !== 'multi' || !this._previewSegmentGroup) return false;
+        const path = this._previewSegmentGroup.children[SEGMENT_PATH];
+        return !!(path && path.segments.length >= 3);
+    }
+
+    /**
+     * True when Curve preview is active (show finish/cancel affordances).
+     * @returns {boolean}
+     */
+    hasMultiPreview() {
+        return this.drawMode === 'multi' && !!this._previewSegmentGroup;
+    }
+
+    _syncFinishActionsUi() {
+        this.toolbarControl?.syncFinishActionsUi?.();
+    }
+
+    /**
+     * True when Linear/Curve may change (empty item, no in-progress preview).
+     * Placeholder Paths have no children array — treat missing children as empty.
+     * @returns {boolean}
+     */
+    canChangeDrawMode() {
+        if (this._previewSegmentGroup) return false;
+        if (this.itemToCreate) return true;
+        if (this.mode === 'modifying') return false;
+        const n = this.item?.children?.length ?? 0;
+        return n === 0;
+    }
+
+    /**
+     * @param {RulerDrawMode} mode
+     */
+    setDrawMode(mode) {
+        const next = mode === 'multi' ? 'multi' : 'linear';
+        if (this.drawMode === next) return;
+        if (!this.canChangeDrawMode()) {
+            this.toolbarControl?.syncDrawModeUi?.();
+            return;
+        }
+        this.drawMode = next;
+        this._clearPlacementState();
+        this.drawingGroup.removeChildren();
+        this._updateModeAndCrosshair();
+        if (this.toolbarControl?.updateInstructions) {
+            this.toolbarControl.updateInstructions(this.mode);
+        }
+        if (this.toolbarControl?.syncDrawModeUi) {
+            this.toolbarControl.syncDrawModeUi();
+        }
+        this._syncFinishActionsUi();
     }
 
     /**
@@ -182,11 +278,15 @@ class RulerTool extends AnnotationUITool {
     _clearPlacementState() {
         this._firstPoint = null;
         this._didDrag = false;
+        this._multiDragging = false;
         this._drawingItem = null;
         if (this._previewSegmentGroup && this._previewSegmentGroup.parent) {
             this._previewSegmentGroup.remove();
         }
         this._previewSegmentGroup = null;
+        this.tool.minDistance = 0;
+        this.tool.maxDistance = 0;
+        this._syncFinishActionsUi();
     }
 
     /**
@@ -232,17 +332,14 @@ class RulerTool extends AnnotationUITool {
         const haloPath = segmentGroup.children[SEGMENT_HALO];
         if (!path || path.segments.length < 2 || !labelGroup || labelGroup.children.length < 2) return;
 
-        // Segment in item: delegate content and position to the item (no view listeners here)
+        // Segment in item: delegate content and position to the item
         if (this.item && segmentGroup.parent === this.item && this.item.annotationItem && typeof this.item.annotationItem.refreshSegmentLabel === 'function') {
             this.item.annotationItem.refreshSegmentLabel(segmentGroup);
         } else {
-            // Preview or non-Measurement: tool updates content and position (no listeners)
+            // Preview or non-Measurement: tool updates content and position
             const strokeLabel = labelGroup.children[0];
             const fillLabel = labelGroup.children[1];
-            const p1 = path.segments[0].point;
-            const p2 = path.segments[1].point;
-            const distance = p1.getDistance(p2);
-            const midpoint = p1.add(p2).divide(2);
+            const distance = pathTotalLength(path);
             const formatted = this.toolbarControl.formatDistance(distance);
             const fillColor = path.strokeColor || new paper.Color('black');
 
@@ -268,45 +365,12 @@ class RulerTool extends AnnotationUITool {
                 strokeLabel.point = new paper.Point(0, labelHeight / 2);
                 labelGroup.pivot = new paper.Point(0, labelHeight / 2);
             }
-            const placementCenter = this._computeLabelPlacementCenter(fillLabel, p1, p2, midpoint);
-            labelGroup.position = placementCenter.clone();
+            labelGroup.position = computePathLabelPlacementCenter(fillLabel, path, RULER_LABEL_GAP_PX).clone();
+            attachUprightViewListeners(labelGroup);
         }
 
-        // Sync halo geometry to path (tool responsibility whenever it touches segment groups)
-        if (haloPath instanceof paper.Path && haloPath.segments.length === path.segments.length) {
-            path.segments.forEach((seg, i) => {
-                haloPath.segments[i].point = seg.point.clone();
-            });
-        }
-    }
-
-    /**
-     * Compute placement center for label offset above segment (constant pixel gap, zoom-aware).
-     * @private
-     * @param {paper.PointText} label - label with bounds set (after applyRescale)
-     * @param {paper.Point} p1 - segment start point
-     * @param {paper.Point} p2 - segment end point
-     * @param {paper.Point} midpoint - segment midpoint
-     * @returns {paper.Point} placement center (midpoint if segment too short, otherwise offset above)
-     */
-    _computeLabelPlacementCenter(label, p1, p2, midpoint) {
-        const segmentDir = p2.subtract(p1);
-        const segmentLength = segmentDir.length;
-        if (segmentLength < 1e-6) return midpoint; // Degenerate segment: use midpoint
-
-        const normalizedDir = segmentDir.normalize();
-        // Normal pointing "above" (90° counter-clockwise from segment direction)
-        const normal = new paper.Point(normalizedDir.y, -normalizedDir.x);
-
-        // Get zoom factor (same convention as PointText / applyRescale)
-        const zoomFactor = label.view.scaling.x * label.layer.scaling.x;
-        const gapPaper = RULER_LABEL_GAP_PX / zoomFactor;
-
-        // Offset: half label height (use getInternalBounds like PointText when available) + gap (constant pixels)
-        const labelBounds = (label.getInternalBounds && label.getInternalBounds()) ? label.getInternalBounds() : label.bounds;
-        const labelHeight = labelBounds ? labelBounds.height : 0;
-        const offset = labelHeight / 2 + gapPaper;
-        return midpoint.add(normal.multiply(offset));
+        if (labelGroup.parent === segmentGroup) labelGroup.bringToFront();
+        syncHaloToPath(haloPath, path);
     }
 
     /**
@@ -326,7 +390,7 @@ class RulerTool extends AnnotationUITool {
      * @private
      */
     _ensureItemLabels() {
-        if (!this.item || !this.item.children.length) return;
+        if (!this.item?.children?.length) return;
         const toProcess = this.item.children.slice();
         toProcess.forEach((child, index) => {
             if (child instanceof paper.Path) {
@@ -349,25 +413,29 @@ class RulerTool extends AnnotationUITool {
      * @private
      */
     _updateModeAndCrosshair() {
+        const childCount = this.item?.children?.length ?? 0;
         const creating = this.itemToCreate ||
             this._firstPoint !== null ||
-            (this.item && this.item.children.length === 0);
-        this.mode = creating ? 'creating' : (this.item && this.item.children.length > 0 ? 'modifying' : null);
+            (this.item && childCount === 0);
+        this.mode = creating ? 'creating' : (childCount > 0 ? 'modifying' : null);
         if (this.mode !== 'modifying') this.clearOverlayCursorOwnedClasses();
         this._crosshair.visible = this.mode === 'creating';
-        if (this.mode === 'modifying' && this.item && this.item.children.length > 0) {
+        if (this.mode === 'modifying' && childCount > 0) {
             const path = this._getPathFromSegmentChild(this.item.children[0]);
             if (!path || path.segments.length < 2) return;
             const p1 = path.segments[0].point;
-            const p2 = path.segments[1].point;
-            const distance = p1.getDistance(p2);
+            const p2 = path.lastSegment.point;
+            const distance = pathTotalLength(path);
             this._lastMeasurement = { p1, p2, distance };
             this.toolbarControl.updateMeasurement(p1, p2, distance);
         }
         if (this.toolbarControl.updateInstructions) {
             this.toolbarControl.updateInstructions(this.mode);
         }
-        if (this.mode === 'modifying' && this.item && this.item.children.length > 0) {
+        this._syncCreatingToolDistances();
+        this._syncFinishActionsUi();
+        this.toolbarControl?.syncDrawModeUi?.();
+        if (this.mode === 'modifying' && childCount > 0) {
             this._ensureItemLabels();
         }
     }
@@ -469,7 +537,7 @@ class RulerTool extends AnnotationUITool {
      * @private
      */
     _refreshItemSegments() {
-        if (!this.item || !this.item.children.length) return;
+        if (!this.item?.children?.length) return;
         this.item.children.forEach((child) => {
             if (child instanceof paper.Group && child.children.length === 3) {
                 const haloPath = child.children[SEGMENT_HALO];
@@ -490,7 +558,7 @@ class RulerTool extends AnnotationUITool {
         item = item || this.item;
         if (!item || !item.project) return;
         const path = item.children?.length ? this._getPathFromSegmentChild(item.children[0]) : null;
-        const distance = this._lastMeasurement?.distance ?? (path && path.segments?.length >= 2 ? path.segments[0].point.getDistance(path.segments[1].point) : undefined);
+        const distance = this._lastMeasurement?.distance ?? (path && path.segments?.length >= 2 ? pathTotalLength(path) : undefined);
         item.project.emit('ruler-measurement-updated', {
             item,
             label: item.displayName || 'Measurement',
@@ -515,7 +583,7 @@ class RulerTool extends AnnotationUITool {
 
     /**
      * Position crosshair at point (project space). Uses view to keep crosshair at 8 view pixels.
-     * @param {paper.Point} point - position in project/view space (e.g. ev.original.point)
+     * @param {paper.Point} point - position in project/view space (e.g. ev.point)
      */
     setCrosshairPosition(point) {
         const view = this.tool.view;
@@ -545,7 +613,7 @@ class RulerTool extends AnnotationUITool {
         const z = this.getZoomFactor();
         path.strokeWidth = this.strokeWidthPixels / z;
         path.rescale = { strokeWidth: this.strokeWidthPixels };
-        const firstPath = this.item && this.item.children.length
+        const firstPath = this.item?.children?.length
             ? this._getPathFromSegmentChild(this.item.children[0])
             : null;
         path.strokeColor = firstPath ? firstPath.strokeColor : new paper.Color('black');
@@ -629,37 +697,188 @@ class RulerTool extends AnnotationUITool {
     }
 
     /**
-     * Commit a two-point segment to the current item and clear placement state.
-     * @param {paper.Point} p1
-     * @param {paper.Point} p2
+     * Commit a finished path (2+ points) as the single measurement geometry on this.item.
+     * @param {paper.Point[]} points - layer-local points
      */
-    commitRulerSegment(p1, p2) {
-        if (p1.getDistance(p2) < ZERO_LENGTH_EPSILON) return;
+    commitRulerPath(points) {
+        if (!points || points.length < 2) return;
+        const cleaned = [points[0]];
+        for (let i = 1; i < points.length; i++) {
+            if (cleaned[cleaned.length - 1].getDistance(points[i]) >= ZERO_LENGTH_EPSILON) {
+                cleaned.push(points[i]);
+            }
+        }
+        if (cleaned.length < 2) return;
         if (!this._ensureItemForDrawing()) return;
 
-        const hadSegmentsBefore = this.item.children.length > 0;
-        const segmentGroup = this.buildSegmentGroup(p1, p2, { preview: false });
+        const wasEmpty = this.item.children.length === 0;
+        const pFirst = cleaned[0];
+        const pLast = cleaned[cleaned.length - 1];
+        const segmentGroup = this.buildSegmentGroup(pFirst, pLast, { preview: false });
+        const path = segmentGroup.children[SEGMENT_PATH];
+        const haloPath = segmentGroup.children[SEGMENT_HALO];
+        path.removeSegments();
+        haloPath.removeSegments();
+        cleaned.forEach((pt) => {
+            path.add(pt.clone());
+            haloPath.add(pt.clone());
+        });
+        this.applyPreviewOrPathStyle(path, false);
+        this.applyHaloPathStyle(haloPath);
+
+        this.item.removeChildren();
         this.item.addChild(segmentGroup);
         this._writeRulerDataToItem();
         this._ensurePathLabel(segmentGroup);
 
-        // Only the ruler line (path) gets selection style; not the segment group or labels
         const parentSelected = this.item.selected;
-        const segPath = segmentGroup.children.length > SEGMENT_PATH ? segmentGroup.children[SEGMENT_PATH] : null;
-        if (segPath) segPath.selected = parentSelected;
+        if (path) path.selected = parentSelected;
 
         this._clearPlacementState();
-        const distance = p1.getDistance(p2);
-        this._lastMeasurement = { p1, p2, distance };
-        this.toolbarControl.updateMeasurement(p1, p2, distance);
+        this.drawingGroup.removeChildren();
+        const distance = pathTotalLength(path);
+        this._lastMeasurement = { p1: pFirst, p2: pLast, distance };
+        this.toolbarControl.updateMeasurement(pFirst, pLast, distance);
         this.mode = 'modifying';
         this._crosshair.visible = false;
         if (this.toolbarControl.updateInstructions) {
             this.toolbarControl.updateInstructions('modifying');
         }
+        this.toolbarControl?.syncDrawModeUi?.();
         this._emitMeasurementUpdated();
-        if (!hadSegmentsBefore) this.emitItemEvent('item-created', { item: this.item, tool: this });
-        else this.emitItemEvent('item-updated', { item: this.item, tool: this, subpathAdded: true, subpath: segmentGroup });
+        if (wasEmpty) this.emitItemEvent('item-created', { item: this.item, tool: this });
+        else this.emitItemEvent('item-updated', { item: this.item, tool: this });
+    }
+
+    /**
+     * Commit a two-point segment (linear mode).
+     * @param {paper.Point} p1
+     * @param {paper.Point} p2
+     */
+    commitRulerSegment(p1, p2) {
+        this.commitRulerPath([p1, p2]);
+    }
+
+    /**
+     * Finish multi-segment preview if it has enough distinct points.
+     * @private
+     */
+    _finishMultiSegmentPreview() {
+        if (!this._previewSegmentGroup) return;
+        const path = this._previewSegmentGroup.children[SEGMENT_PATH];
+        if (!path || path.segments.length < 2) return;
+        // Always drop rubber-band free end; commit through last committed vertex
+        const pts = path.segments.map((s) => s.point.clone());
+        pts.pop();
+        while (pts.length >= 2 && pts[pts.length - 1].getDistance(pts[pts.length - 2]) < ZERO_LENGTH_EPSILON) {
+            pts.pop();
+        }
+        if (pts.length < 2) return;
+        this.commitRulerPath(pts);
+        this._syncFinishActionsUi();
+    }
+
+    /**
+     * Update rubber-band end of preview path to layerPoint.
+     * @private
+     */
+    _updatePreviewFreeEnd(layerPoint) {
+        if (!this._previewSegmentGroup) return;
+        const path = this._previewSegmentGroup.children[SEGMENT_PATH];
+        const haloPath = this._previewSegmentGroup.children[SEGMENT_HALO];
+        if (!path || path.segments.length < 2) return;
+        path.lastSegment.point = layerPoint;
+        if (haloPath && haloPath.segments.length === path.segments.length) {
+            haloPath.lastSegment.point = layerPoint.clone();
+        }
+        this._ensurePathLabel(this._previewSegmentGroup);
+        const distance = pathTotalLength(path);
+        const p1 = path.segments[0].point;
+        const p2 = path.lastSegment.point;
+        this.toolbarControl.updateMeasurement(p1, p2, distance);
+    }
+
+    /**
+     * Last committed endpoint while rubber-banding (second-to-last segment), or null if not finishable yet.
+     * @private
+     * @param {paper.Path} path
+     * @returns {paper.Segment|null}
+     */
+    _committedEndSegment(path) {
+        if (!path || path.segments.length < 3) return null;
+        return path.segments[path.segments.length - 2];
+    }
+
+    /**
+     * Append a distinct preview vertex and keep a rubber-band free end.
+     * @private
+     * @param {paper.Point} layerPoint
+     * @returns {boolean} true if a new committed vertex was added
+     */
+    _appendMultiPreviewPoint(layerPoint) {
+        if (!this._previewSegmentGroup) return false;
+        const path = this._previewSegmentGroup.children[SEGMENT_PATH];
+        const haloPath = this._previewSegmentGroup.children[SEGMENT_HALO];
+        if (!path || path.segments.length < 1) return false;
+        const prev = path.segments.length >= 2
+            ? path.segments[path.segments.length - 2].point
+            : path.firstSegment.point;
+        path.lastSegment.point = layerPoint;
+        if (haloPath && haloPath.segments.length === path.segments.length) {
+            haloPath.lastSegment.point = layerPoint.clone();
+        }
+        if (prev.getDistance(layerPoint) < ZERO_LENGTH_EPSILON) {
+            this._ensurePathLabel(this._previewSegmentGroup);
+            return false;
+        }
+        path.add(layerPoint.clone());
+        if (haloPath) haloPath.add(layerPoint.clone());
+        this._ensurePathLabel(this._previewSegmentGroup);
+        this.toolbarControl.updateMeasurement(path.segments[0].point, path.lastSegment.point, pathTotalLength(path));
+        return true;
+    }
+
+    /**
+     * Finish multi-segment if projectPoint is near the last committed endpoint.
+     * @private
+     * @param {paper.Point} projectPoint
+     * @returns {boolean}
+     */
+    _tryFinishMultiAtEndpoint(projectPoint) {
+        if (!this._previewSegmentGroup) return false;
+        const path = this._previewSegmentGroup.children[SEGMENT_PATH];
+        const committed = this._committedEndSegment(path);
+        if (!committed) return false;
+        const tol = this.getTolerance(5);
+        const hit = path.hitTest(projectPoint, { fill: false, stroke: false, segments: true, tolerance: tol });
+        if (hit && hit.type === 'segment' && (hit.segment === committed || hit.segment === path.lastSegment)) {
+            const committedProj = this.targetMatrix.transform(committed.point);
+            if (projectPoint.getDistance(committedProj) <= tol) {
+                this._finishMultiSegmentPreview();
+                return true;
+            }
+        }
+        // Also allow finishing when the free end is parked on the committed end
+        const freeProj = this.targetMatrix.transform(path.lastSegment.point);
+        const committedProj = this.targetMatrix.transform(committed.point);
+        if (projectPoint.getDistance(committedProj) <= tol && freeProj.getDistance(committedProj) <= tol) {
+            this._finishMultiSegmentPreview();
+            return true;
+        }
+        return false;
+    }
+
+    _syncCreatingToolDistances() {
+        if (!this.isActive?.() && this.mode !== 'creating') {
+            // still set when creating preview exists
+        }
+        if (this.drawMode === 'multi' && (this.mode === 'creating' || this._previewSegmentGroup)) {
+            this.tool.minDistance = 4 / this.project.getZoom();
+            this.tool.maxDistance = 0;
+        } else {
+            this.tool.minDistance = 0;
+            this.tool.maxDistance = 0;
+        }
     }
 
     onMouseDown(ev) {
@@ -682,27 +901,49 @@ class RulerTool extends AnnotationUITool {
             }
             return;
         }
+
+        const now = Date.now();
+        const isDoubleClick = (now - this._lastClickTime) < 350;
+        this._lastClickTime = now;
+
+        if (this.drawMode === 'multi' && this._previewSegmentGroup && isDoubleClick) {
+            this._finishMultiSegmentPreview();
+            return;
+        }
+
         if (this._firstPoint === null) {
             if (!this._ensureItemForDrawing()) return;
-            this._firstPoint = ev.point.clone();
+            this._firstPoint = this.toLayerPoint(ev.point);
             this._previewSegmentGroup = this.buildSegmentGroup(this._firstPoint.clone(), this._firstPoint.clone(), { preview: true });
             this.drawingGroup.removeChildren();
             this.drawingGroup.addChild(this._previewSegmentGroup);
-            const previewPath = this._previewSegmentGroup.children.length > SEGMENT_PATH ? this._previewSegmentGroup.children[SEGMENT_PATH] : null;
-            if (previewPath) previewPath.selected = true;
             this._didDrag = false;
+            this._multiDragging = false;
             this._drawingItem = this.item;
+            this.mode = 'creating';
+            this._syncCreatingToolDistances();
             this.toolbarControl.updateMeasurement(this._firstPoint, this._firstPoint, 0);
+            this._syncFinishActionsUi();
+            this.toolbarControl?.syncDrawModeUi?.();
             return;
         }
+
+        if (this.drawMode === 'multi') {
+            if (this._multiDragging) return;
+            if (this._tryFinishMultiAtEndpoint(ev.point)) return;
+            this._appendMultiPreviewPoint(this.toLayerPoint(ev.point));
+            this._syncFinishActionsUi();
+            return;
+        }
+
+        // Linear: second click commits (unless drag-to-commit on mouseup)
         if (!this._didDrag) {
-            this.commitRulerSegment(this._firstPoint, ev.point);
-            this._clearPlacementState();
+            this.commitRulerSegment(this._firstPoint, this.toLayerPoint(ev.point));
         }
     }
 
     onMouseMove(ev) {
-        this.setCrosshairPosition(ev.original.point);
+        this.setCrosshairPosition(ev.point);
         if (this.mode === 'modifying' && this.item) {
             const tol = this.getTolerance(5);
             const segHit = this.item.hitTest(ev.point, { fill: false, stroke: false, segments: true, tolerance: tol });
@@ -719,39 +960,33 @@ class RulerTool extends AnnotationUITool {
                 }
             }
         }
-        if (this._firstPoint !== null && this._previewSegmentGroup) {
-            const path = this._previewSegmentGroup.children[SEGMENT_PATH];
-            const haloPath = this._previewSegmentGroup.children[SEGMENT_HALO];
-            if (path) path.segments[1].point = ev.point.clone();
-            if (haloPath && haloPath.segments.length === 2) haloPath.segments[1].point = ev.point.clone();
-            this._ensurePathLabel(this._previewSegmentGroup);
-            const d = this._firstPoint.getDistance(ev.point);
-            this.toolbarControl.updateMeasurement(this._firstPoint, ev.point, d);
-        } else {
-            if (this._lastMeasurement.p1 && this._lastMeasurement.p2) {
-                this.toolbarControl.updateMeasurement(
-                    this._lastMeasurement.p1,
-                    this._lastMeasurement.p2,
-                    this._lastMeasurement.distance
-                );
-            } else {
-                this.toolbarControl.updateMeasurement(null, null, null);
-            }
+        // Don't rubber-band while freehand-dragging (points are streamed on drag)
+        if (this._firstPoint !== null && this._previewSegmentGroup && !this._multiDragging) {
+            this._updatePreviewFreeEnd(this.toLayerPoint(ev.point));
+        } else if (!this._previewSegmentGroup && this._lastMeasurement.p1 && this._lastMeasurement.p2) {
+            this.toolbarControl.updateMeasurement(
+                this._lastMeasurement.p1,
+                this._lastMeasurement.p2,
+                this._lastMeasurement.distance
+            );
+        } else if (!this._previewSegmentGroup) {
+            this.toolbarControl.updateMeasurement(null, null, null);
         }
     }
 
     onMouseDrag(ev) {
         if (this.mode === 'endpoint-drag' && this._editPath) {
-            this._editPath.segments[this._editSegmentIndex].point = ev.point.clone();
+            const layerPoint = this.toLayerPoint(ev.point);
+            this._editPath.segments[this._editSegmentIndex].point = layerPoint;
             if (this._editPath.parent instanceof paper.Group && (this._editPath.parent.children.length === 3 || this._editPath.parent.children.length === 4)) {
                 const haloPath = this._editPath.parent.children[SEGMENT_HALO];
                 if (haloPath instanceof paper.Path && haloPath.segments.length === this._editPath.segments.length) {
-                    haloPath.segments[this._editSegmentIndex].point = ev.point.clone();
+                    haloPath.segments[this._editSegmentIndex].point = layerPoint.clone();
                 }
             }
             const p1 = this._editPath.segments[0].point;
-            const p2 = this._editPath.segments[1].point;
-            const distance = p1.getDistance(p2);
+            const p2 = this._editPath.lastSegment.point;
+            const distance = pathTotalLength(this._editPath);
             this._lastMeasurement = { p1, p2, distance };
             this.toolbarControl.updateMeasurement(p1, p2, distance);
             if (this._editPath.parent instanceof paper.Group) {
@@ -760,19 +995,22 @@ class RulerTool extends AnnotationUITool {
             return;
         }
         if (this.mode === 'line-drag') {
-            this.item.translate(ev.delta);
+            this.item.translate(this.toLayerDelta(ev.point, ev.delta));
             return;
         }
-        this._didDrag = true;
-        this.setCrosshairPosition(ev.original.point);
-        if (this._firstPoint !== null && this._previewSegmentGroup) {
-            const path = this._previewSegmentGroup.children[SEGMENT_PATH];
-            const haloPath = this._previewSegmentGroup.children[SEGMENT_HALO];
-            if (path) path.segments[1].point = ev.point.clone();
-            if (haloPath && haloPath.segments.length === 2) haloPath.segments[1].point = ev.point.clone();
-            this._ensurePathLabel(this._previewSegmentGroup);
-            const d = this._firstPoint.getDistance(ev.point);
-            this.toolbarControl.updateMeasurement(this._firstPoint, ev.point, d);
+        this.setCrosshairPosition(ev.point);
+        if (this.drawMode === 'multi' && this._previewSegmentGroup) {
+            this._multiDragging = true;
+            this._didDrag = true;
+            this._syncCreatingToolDistances();
+            // Paper minDistance already throttles drag events; append each delivered point
+            this._appendMultiPreviewPoint(this.toLayerPoint(ev.point));
+            this._syncFinishActionsUi();
+            return;
+        }
+        if (this.drawMode === 'linear' && this._firstPoint !== null && this._previewSegmentGroup) {
+            this._didDrag = true;
+            this._updatePreviewFreeEnd(this.toLayerPoint(ev.point));
         }
     }
 
@@ -785,18 +1023,19 @@ class RulerTool extends AnnotationUITool {
             if (this.item) this.emitItemEvent('item-updated', { item: this.item, tool: this });
             return;
         }
-        if (this._firstPoint !== null && this._didDrag) {
-            this.commitRulerSegment(this._firstPoint, ev.point);
-            this._clearPlacementState();
+        if (this.drawMode === 'linear' && this._firstPoint !== null && this._didDrag) {
+            this.commitRulerSegment(this._firstPoint, this.toLayerPoint(ev.point));
         }
+        // Multi: mouseup does not finish — continue until endpoint click / double-click / Enter
         this._didDrag = false;
+        this._multiDragging = false;
     }
 }
 
 export { RulerTool };
 
 /**
- * Toolbar for RulerTool: line width (px) number input and measurement display (P1, P2, distance).
+ * Toolbar for RulerTool: draw mode, line width, and measurement display.
  * @extends AnnotationUIToolbarBase
  * @class
  * @memberof OSDPaperjsAnnotation.RulerTool
@@ -818,10 +1057,50 @@ class RulerToolbar extends AnnotationUIToolbarBase {
         fdd.setAttribute('data-tool', 'ruler');
         this.dropdown.appendChild(fdd);
 
-        // Default row: "Length: _____" + expand/collapse button (single line when collapsed)
+        // Collapsed: Mode toggle + Length + details chevron on one row
         const lengthRow = document.createElement('div');
         lengthRow.classList.add('ruler-length-row');
         fdd.appendChild(lengthRow);
+
+        const modeLabel = document.createElement('span');
+        modeLabel.textContent = 'Mode: ';
+        lengthRow.appendChild(modeLabel);
+        this.drawModeToggle = document.createElement('div');
+        this.drawModeToggle.classList.add('ruler-draw-mode-toggle');
+        this.drawModeToggle.setAttribute('role', 'group');
+        this.drawModeToggle.setAttribute('aria-label', 'Ruler draw mode');
+        this.drawLinearBtn = document.createElement('button');
+        this.drawLinearBtn.type = 'button';
+        this.drawLinearBtn.classList.add('ruler-draw-mode-btn', 'active');
+        this.drawLinearBtn.dataset.mode = 'linear';
+        this.drawLinearBtn.title = 'Linear';
+        this.drawLinearBtn.setAttribute('aria-label', 'Linear');
+        this.drawLinearBtn.setAttribute('aria-pressed', 'true');
+        this.drawLinearBtn.appendChild(makeFaIcon('fa-minus'));
+        this.drawCurveBtn = document.createElement('button');
+        this.drawCurveBtn.type = 'button';
+        this.drawCurveBtn.classList.add('ruler-draw-mode-btn');
+        this.drawCurveBtn.dataset.mode = 'multi';
+        this.drawCurveBtn.title = 'Curve';
+        this.drawCurveBtn.setAttribute('aria-label', 'Curve');
+        this.drawCurveBtn.setAttribute('aria-pressed', 'false');
+        this.drawCurveBtn.appendChild(makeFaIcon('fa-ruler-curve'));
+        const onModeClick = (ev) => {
+            const btn = ev.currentTarget;
+            if (btn.disabled || !rulerTool.canChangeDrawMode?.()) return;
+            const mode = btn.dataset.mode === 'multi' ? 'multi' : 'linear';
+            const prev = rulerTool.drawMode;
+            rulerTool.setDrawMode(mode);
+            if (rulerTool.drawMode === prev) return;
+            const tk = rulerTool?.project?.paperScope?.annotationToolkit;
+            if (tk && tk._emitIntegrationEvent) {
+                tk._emitIntegrationEvent('ruler-setting-changed', { key: 'drawMode', value: mode }, { tool: rulerTool });
+            }
+        };
+        this.drawLinearBtn.addEventListener('click', onModeClick);
+        this.drawCurveBtn.addEventListener('click', onModeClick);
+        this.drawModeToggle.append(this.drawLinearBtn, this.drawCurveBtn);
+        lengthRow.appendChild(this.drawModeToggle);
 
         const lengthLabel = document.createElement('span');
         lengthLabel.textContent = 'Length: ';
@@ -829,6 +1108,36 @@ class RulerToolbar extends AnnotationUIToolbarBase {
         this.lengthEl = document.createElement('span');
         this.lengthEl.className = 'ruler-length-value';
         lengthRow.appendChild(this.lengthEl);
+
+        this.finishActions = document.createElement('div');
+        this.finishActions.classList.add('ruler-finish-actions', 'hidden');
+        this.finishActions.setAttribute('role', 'group');
+        this.finishActions.setAttribute('aria-label', 'Finish or cancel curve');
+        this.finishBtn = document.createElement('button');
+        this.finishBtn.type = 'button';
+        this.finishBtn.classList.add('ruler-finish-btn');
+        this.finishBtn.title = 'Finish';
+        this.finishBtn.setAttribute('aria-label', 'Finish');
+        this.finishBtn.disabled = true;
+        this.finishBtn.appendChild(makeFaIcon('fa-check'));
+        this.cancelBtn = document.createElement('button');
+        this.cancelBtn.type = 'button';
+        this.cancelBtn.classList.add('ruler-cancel-btn');
+        this.cancelBtn.title = 'Cancel';
+        this.cancelBtn.setAttribute('aria-label', 'Cancel');
+        this.cancelBtn.appendChild(makeFaIcon('fa-xmark'));
+        this.finishBtn.addEventListener('click', (ev) => {
+            ev.preventDefault();
+            ev.stopPropagation();
+            rulerTool.finishMultiDrawing();
+        });
+        this.cancelBtn.addEventListener('click', (ev) => {
+            ev.preventDefault();
+            ev.stopPropagation();
+            rulerTool.cancelDrawing();
+        });
+        this.finishActions.append(this.finishBtn, this.cancelBtn);
+        lengthRow.appendChild(this.finishActions);
 
         const toggleBtn = document.createElement('button');
         toggleBtn.type = 'button';
@@ -998,13 +1307,42 @@ class RulerToolbar extends AnnotationUIToolbarBase {
         rulerTool.setHaloExtraPixels(2);
         rulerTool.setLabelFontSize(12);
         this.updateMeasurement(null, null, null);
-        this.updateInstructions(null);
+        this.syncDrawModeUi();
+    }
+
+    syncDrawModeUi() {
+        const multi = this.rulerTool.drawMode === 'multi';
+        const locked = !this.rulerTool.canChangeDrawMode?.();
+        this.drawLinearBtn?.classList.toggle('active', !multi);
+        this.drawCurveBtn?.classList.toggle('active', multi);
+        this.drawLinearBtn?.setAttribute('aria-pressed', multi ? 'false' : 'true');
+        this.drawCurveBtn?.setAttribute('aria-pressed', multi ? 'true' : 'false');
+        this.drawLinearBtn && (this.drawLinearBtn.disabled = locked);
+        this.drawCurveBtn && (this.drawCurveBtn.disabled = locked);
+        this.drawModeToggle?.classList.toggle('ruler-mode-locked', locked);
+        this.p1ValueEl?.closest('.ruler-detail-row')?.classList.toggle('hidden', multi);
+        this.p2ValueEl?.closest('.ruler-detail-row')?.classList.toggle('hidden', multi);
+        this.updateInstructions(this.rulerTool.mode);
+        this.syncFinishActionsUi();
+    }
+
+    syncFinishActionsUi() {
+        const visible = !!this.rulerTool?.hasMultiPreview?.();
+        this.finishActions?.classList.toggle('hidden', !visible);
+        if (this.finishBtn) {
+            this.finishBtn.disabled = !this.rulerTool?.canFinishMultiDrawing?.();
+        }
     }
 
     updateInstructions(mode) {
-        const text = mode === 'creating' || !mode
-            ? 'Click to set first point, then click or drag to complete.'
-            : 'Drag endpoints to resize, drag line to move.';
+        let text;
+        if (mode === 'modifying') {
+            text = 'Drag vertices to edit, drag line to move.';
+        } else if (this.rulerTool.drawMode === 'multi') {
+            text = 'Click or drag to add points. Re-click the endpoint, double-click, or Enter to finish. Esc cancels.';
+        } else {
+            text = 'Click to set first point, then click or drag to complete.';
+        }
         this.instructions.textContent = text;
     }
 

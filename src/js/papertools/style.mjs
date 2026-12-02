@@ -100,7 +100,7 @@ import { convertFaIcons, makeFaIcon } from '../utils/faIcon.mjs';
 
     onMouseMove(ev){            
         if(this.pickingColor){
-            this.colorpicker.updatePosition(ev.original.point);    
+            this.colorpicker.updatePosition(ev.point);    
         }
     }
     onMouseUp(){

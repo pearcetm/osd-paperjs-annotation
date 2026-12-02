@@ -221,18 +221,18 @@ class TransformTool extends AnnotationUITool{
         this.onMouseDrag = ev=>{
             if(!this._transformTool._moveOnDrag) return;
             
-            // use original delta for the tool's display rectangle and handles
-            this._transformTool.translate(ev.original.delta);
+            // Tool display (toolLayer) is in project space
+            this._transformTool.translate(ev.delta);
 
-            // use transformed delta for the object we're transforming
-            const delta = ev.delta;
+            // Annotation items live in layer-local space
+            const layerDelta = this.toLayerDelta(ev.point, ev.delta);
 
             Object.values(this._transformTool.corners).forEach(corner=>{
-                corner.refPos = corner.refPos.add(ev.original.delta);
+                corner.refPos = corner.refPos.add(ev.delta);
             })
             this._transformTool.transforming.forEach(item=>{
-                item.translate(delta);
-                item.onTransform && item.onTransform('translate', delta);
+                item.translate(layerDelta);
+                item.onTransform && item.onTransform('translate', layerDelta);
             });
         }
         
@@ -337,7 +337,7 @@ class TransformTool extends AnnotationUITool{
     onMouseMove(ev){
         if(!this._active) return;
         
-        let hitResult = this.project.paperScope.project.hitTest(ev.original.point);
+        let hitResult = this.project.paperScope.project.hitTest(ev.point);
         if(hitResult){
             if(Object.values(this._transformTool.corners).includes(hitResult.item)){
                 this.project.overlay.addClass('transform-tool-resize');

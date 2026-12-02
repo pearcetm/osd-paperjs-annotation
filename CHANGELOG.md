@@ -6,6 +6,27 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-01
+
+### Added
+
+- Toolkit and overlay ruler **Linear / Curve** draw modes: multi-segment Curve placement with finish/cancel, mode locked after a segment is committed or while a preview is active.
+- Shared upright measurement label helpers (`src/js/utils/rulerPathLabel.mjs`, `src/js/utils/uprightViewItem.mjs`).
+- `test/paperBooleanScale.test.mjs` — boolean area stability at image / WSI-like coordinates.
+
+### Changed
+
+- **Breaking (geometry):** Upgraded Paper.js dependency from `0.12.17` to `0.17.0` and removed the vendored `PathItem.inject` boolean fork so brush / polygon / wand / simplify use upstream planar-graph booleans. Contours and division starts may differ vs 0.7.x; areas should match more often.
+- **Paper loading (two supported paths):** Bundled builds alias `paperjs.mjs` → `paperjs.bundle.mjs`, which imports `paper/dist/paper-core.js` (no `imports-loader`). Classic script + ESM hosts load Paper **0.17** onto `globalThis` (e.g. `paper-full`) before importing library sources—the same pattern used by the sample HTML pages.
+- Large-coordinate float remapper (±1000 scale/translate wrapper) and `Curve.getTimeOf` epsilon patch are **retained** for WSI-scale safety. Disable remapping with `paper.settings.osdBooleanRemap = false` when experimenting. Simple circle unite/subtract at WSI/huge coords already matches small-coord areas on upstream 0.17 alone.
+- Kept vendored `PaperOffset.offsetStroke` for brush (Paper 0.17 `PathItem#offset` / `#outline` are not a drop-in for open-path stroke outlining) and SimplifyJS + self-unite cleanup in `doSimplify` (Paper `#simplify` options alone do not replace that pipeline).
+- Hit tolerance and tool coordinates updated for Paper 0.17 (`getTolerance`, `toLayerPoint` / related tool fixes).
+- Ruler toolbar: Linear/Curve mode toggle beside length, reserved finish/cancel actions, zoom-aware endpoint hits.
+
+### Fixed
+
+- Draw-mode toggle on empty placeholder items (`canChangeDrawMode` when the selected item is a Path without a `children` array).
+
 ## [0.7.8] - 2026-11-18
 
 ### Added
@@ -143,6 +164,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Detection and handling when paper items with invalid geometries are added as annotation subtypes.
 - Ignore drawing actions from non-primary mouse buttons (e.g. middle or right click).
 
+[0.8.0]: https://github.com/pearcetm/osd-paperjs-annotation/compare/v0.7.8...v0.8.0
+[0.7.8]: https://github.com/pearcetm/osd-paperjs-annotation/compare/v0.7.7...v0.7.8
 [0.7.4]: https://github.com/pearcetm/osd-paperjs-annotation/compare/v0.7.3...v0.7.4
 [0.7.3]: https://github.com/pearcetm/osd-paperjs-annotation/compare/v0.7.2...v0.7.3
 [0.7.2]: https://github.com/pearcetm/osd-paperjs-annotation/compare/v0.7.1...v0.7.2

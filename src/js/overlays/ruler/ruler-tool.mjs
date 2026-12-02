@@ -19,6 +19,7 @@ import {
     wrapViewerRulerMeasurement,
     ZERO_LENGTH_EPSILON,
 } from './ruler-segment.mjs';
+import { syncHaloToPath } from '../../utils/rulerPathLabel.mjs';
 
 const CROSSHAIR_SIZE_PX = 8;
 
@@ -33,6 +34,8 @@ export class RulerOverlayTool extends ToolBase {
         this._overlay = rulerOverlay;
         /** @type {'idle'|'creating'|'modifying'|'endpoint-drag'|'line-drag'} */
         this._mode = 'idle';
+        /** @type {'linear'|'multi'} */
+        this._drawMode = 'linear';
         this._firstPoint = null;
         this._didDrag = false;
         this._previewSegmentGroup = null;
@@ -40,6 +43,8 @@ export class RulerOverlayTool extends ToolBase {
         this._editPath = null;
         this._editSegmentIndex = null;
         this._scale = { unitsPerPixel: 1, labelUnit: 'px' };
+        this._lastClickTime = 0;
+        this._multiDragging = false;
 
         this.drawingGroup = new paper.Group();
         this.drawingGroup.visible = false;
@@ -66,6 +71,44 @@ export class RulerOverlayTool extends ToolBase {
                 this._mode = 'idle';
             }
         };
+
+        this.tool.extensions.onKeyUp = (ev) => {
+            if (ev.key === 'escape' && this._mode === 'creating') {
+                this.cancelCreating();
+                this._overlay.notifyToolIdle?.();
+                return;
+            }
+            if ((ev.key === 'enter' || ev.key === 'return') && this._drawMode === 'multi' && this._mode === 'creating') {
+                this._finishMultiSegmentPreview();
+            }
+        };
+    }
+
+    /**
+     * @param {'linear'|'multi'} mode
+     */
+    setDrawMode(mode) {
+        const next = mode === 'multi' ? 'multi' : 'linear';
+        if (this._drawMode === next) return;
+        this._drawMode = next;
+        if (this._mode === 'creating') {
+            this._clearPlacementState();
+        }
+        this._syncCreatingToolDistances();
+    }
+
+    getDrawMode() {
+        return this._drawMode;
+    }
+
+    _syncCreatingToolDistances() {
+        if (this._drawMode === 'multi' && this._mode === 'creating') {
+            this.tool.minDistance = 4 / (this.project.getZoom() || 1);
+            this.tool.maxDistance = 0;
+        } else {
+            this.tool.minDistance = 0;
+            this.tool.maxDistance = 0;
+        }
     }
 
     setScale(scale) {
@@ -101,6 +144,7 @@ export class RulerOverlayTool extends ToolBase {
             this._mode = 'creating';
             this._crosshair.visible = true;
             this._clearCursorClasses();
+            this._syncCreatingToolDistances();
             return;
         }
         if (next === 'modifying' && measurement) {
@@ -139,11 +183,16 @@ export class RulerOverlayTool extends ToolBase {
     }
 
     /**
-     * Finish measuring session: discard uncommitted draw; keep committed measurement deselected.
-     * @returns {'discarded'|'kept'|'none'}
+     * Finish measuring session. In multi-segment creating, commits if the preview has ≥2 points;
+     * otherwise discards uncommitted draw. Keeps committed measurement deselected when modifying.
+     * @returns {'discarded'|'kept'|'committed'|'none'}
      */
     finishMeasuring() {
         if (this._mode === 'creating' || this._firstPoint) {
+            if (this._drawMode === 'multi' && this._previewSegmentGroup) {
+                const committed = this._finishMultiSegmentPreview();
+                if (committed) return 'committed';
+            }
             this._clearPlacementState();
             if (this._currentMeasurement && !this._measurementHasCommittedSegment(this._currentMeasurement)) {
                 this._currentMeasurement.remove();
@@ -235,9 +284,12 @@ export class RulerOverlayTool extends ToolBase {
     _clearPlacementState() {
         this._firstPoint = null;
         this._didDrag = false;
+        this._multiDragging = false;
         if (this._previewSegmentGroup?.parent) this._previewSegmentGroup.remove();
         this._previewSegmentGroup = null;
         this.drawingGroup.removeChildren();
+        this.tool.minDistance = 0;
+        this.tool.maxDistance = 0;
     }
 
     _clearCursorClasses() {
@@ -253,10 +305,65 @@ export class RulerOverlayTool extends ToolBase {
         if (!segmentGroup || segmentGroup.children.length !== 3) return;
         const path = segmentGroup.children[SEGMENT_PATH];
         if (!path || path.segments.length < 2) return;
-        const p1Img = this._toImagePoint(path.segments[0].point);
-        const p2Img = this._toImagePoint(path.segments[1].point);
-        const distance = Math.hypot(p2Img.x - p1Img.x, p2Img.y - p1Img.y);
+        let distance = 0;
+        for (let i = 1; i < path.segments.length; i++) {
+            const a = this._toImagePoint(path.segments[i - 1].point);
+            const b = this._toImagePoint(path.segments[i].point);
+            distance += Math.hypot(b.x - a.x, b.y - a.y);
+        }
         refreshSegmentLabel(segmentGroup, this._scale, distance);
+    }
+
+    _updatePreviewFreeEnd(projectPoint) {
+        if (!this._previewSegmentGroup) return;
+        const path = this._previewSegmentGroup.children[SEGMENT_PATH];
+        const haloPath = this._previewSegmentGroup.children[SEGMENT_HALO];
+        if (!path || path.segments.length < 2) return;
+        path.lastSegment.point = projectPoint.clone();
+        if (haloPath && haloPath.segments.length === path.segments.length) {
+            haloPath.lastSegment.point = projectPoint.clone();
+        }
+        this._refreshPreviewLabel(this._previewSegmentGroup);
+    }
+
+    _committedEndSegment(path) {
+        if (!path || path.segments.length < 3) return null;
+        return path.segments[path.segments.length - 2];
+    }
+
+    _appendMultiPreviewPoint(projectPoint) {
+        if (!this._previewSegmentGroup) return false;
+        const path = this._previewSegmentGroup.children[SEGMENT_PATH];
+        const haloPath = this._previewSegmentGroup.children[SEGMENT_HALO];
+        if (!path || path.segments.length < 1) return false;
+        const prev = path.segments.length >= 2
+            ? path.segments[path.segments.length - 2].point
+            : path.firstSegment.point;
+        path.lastSegment.point = projectPoint.clone();
+        if (haloPath && haloPath.segments.length === path.segments.length) {
+            haloPath.lastSegment.point = projectPoint.clone();
+        }
+        if (prev.getDistance(projectPoint) < ZERO_LENGTH_EPSILON) {
+            this._refreshPreviewLabel(this._previewSegmentGroup);
+            return false;
+        }
+        path.add(projectPoint.clone());
+        if (haloPath) haloPath.add(projectPoint.clone());
+        this._refreshPreviewLabel(this._previewSegmentGroup);
+        return true;
+    }
+
+    _tryFinishMultiAtEndpoint(projectPoint) {
+        if (!this._previewSegmentGroup) return false;
+        const path = this._previewSegmentGroup.children[SEGMENT_PATH];
+        const committed = this._committedEndSegment(path);
+        if (!committed) return false;
+        const tol = this.getTolerance(5);
+        if (projectPoint.getDistance(committed.point) <= tol) {
+            this._finishMultiSegmentPreview();
+            return true;
+        }
+        return false;
     }
 
     _hitViewerRuler(projectPoint) {
@@ -277,20 +384,38 @@ export class RulerOverlayTool extends ToolBase {
         return this._hitViewerRuler(projectPoint);
     }
 
-    _commitSegment(p1Project, p2Project) {
+    /**
+     * Commit project-space points as one image-space measurement path.
+     * @param {paper.Point[]} projectPoints
+     */
+    _commitPath(projectPoints) {
         const layer = this._overlay.getDropTargetLayer();
-        if (!layer) return null;
-        const p1Img = this._toImagePoint(p1Project);
-        const p2Img = this._toImagePoint(p2Project);
-        const p1 = new paper.Point(p1Img.x, p1Img.y);
-        const p2 = new paper.Point(p2Img.x, p2Img.y);
-        if (p1.getDistance(p2) < ZERO_LENGTH_EPSILON) return null;
+        if (!layer || !projectPoints || projectPoints.length < 2) return null;
 
-        const segmentGroup = buildSegmentGroup(p1, p2, {
+        const imgPts = [];
+        for (const ppt of projectPoints) {
+            const img = this._toImagePoint(ppt);
+            const pt = new paper.Point(img.x, img.y);
+            if (!imgPts.length || imgPts[imgPts.length - 1].getDistance(pt) >= ZERO_LENGTH_EPSILON) {
+                imgPts.push(pt);
+            }
+        }
+        if (imgPts.length < 2) return null;
+
+        const segmentGroup = buildSegmentGroup(imgPts[0], imgPts[imgPts.length - 1], {
             preview: false,
             zoomFactor: this._zoomFactor(),
             scale: this._scale,
         });
+        const path = segmentGroup.children[SEGMENT_PATH];
+        const haloPath = segmentGroup.children[SEGMENT_HALO];
+        path.removeSegments();
+        haloPath.removeSegments();
+        imgPts.forEach((pt) => {
+            path.add(pt.clone());
+            haloPath.add(pt.clone());
+        });
+
         refreshSegmentLabel(segmentGroup, this._scale);
         const measurement = wrapViewerRulerMeasurement(segmentGroup);
         layer.addChild(measurement);
@@ -307,6 +432,28 @@ export class RulerOverlayTool extends ToolBase {
         return measurement;
     }
 
+    _commitSegment(p1Project, p2Project) {
+        return this._commitPath([p1Project, p2Project]);
+    }
+
+    /**
+     * @returns {paper.Item|null}
+     * @private
+     */
+    _finishMultiSegmentPreview() {
+        if (!this._previewSegmentGroup) return null;
+        const path = this._previewSegmentGroup.children[SEGMENT_PATH];
+        if (!path || path.segments.length < 2) return null;
+        // Always drop rubber-band free end; commit through last committed vertex
+        const pts = path.segments.map((s) => s.point.clone());
+        pts.pop();
+        while (pts.length >= 2 && pts[pts.length - 1].getDistance(pts[pts.length - 2]) < ZERO_LENGTH_EPSILON) {
+            pts.pop();
+        }
+        if (pts.length < 2) return null;
+        return this._commitPath(pts);
+    }
+
     onMouseDown(ev) {
         if (!annotationToolPrimaryButtonDownOrUp(ev)) return;
 
@@ -314,22 +461,21 @@ export class RulerOverlayTool extends ToolBase {
             const seg = this._currentMeasurement.children[0];
             const path = getPathFromSegmentChild(seg);
             if (!path) return;
-            const tol = this.getTolerance(5, this._currentMeasurement);
-            // Hit in image space: convert project point to image
-            const imgPt = this._toImagePoint(ev.point);
-            const local = new paper.Point(imgPt.x, imgPt.y);
-            const segHit = path.hitTest(local, { fill: false, stroke: false, segments: true, tolerance: tol });
+            const tol = this.getTolerance(5);
+            // Paper hitTest expects project-space points (0.13+)
+            const segHit = path.hitTest(ev.point, { fill: false, stroke: false, segments: true, tolerance: tol });
             if (segHit && segHit.type === 'segment') {
                 this._editPath = path;
                 this._editSegmentIndex = path.segments.indexOf(segHit.segment);
                 this._mode = 'endpoint-drag';
                 return;
             }
-            const strokeHit = path.hitTest(local, { fill: false, stroke: true, segments: false, tolerance: tol });
+            const strokeHit = path.hitTest(ev.point, { fill: false, stroke: true, segments: false, tolerance: tol });
             if (strokeHit) {
                 this._editPath = path;
                 this._mode = 'line-drag';
-                this._lineDragLastImg = local.clone();
+                const imgPt = this._toImagePoint(ev.point);
+                this._lineDragLastImg = new paper.Point(imgPt.x, imgPt.y);
                 return;
             }
             // Click elsewhere: deselect and return to idle
@@ -349,6 +495,15 @@ export class RulerOverlayTool extends ToolBase {
 
         if (this._mode !== 'creating') return;
 
+        const now = Date.now();
+        const isDoubleClick = (now - this._lastClickTime) < 350;
+        this._lastClickTime = now;
+
+        if (this._drawMode === 'multi' && this._previewSegmentGroup && isDoubleClick) {
+            this._finishMultiSegmentPreview();
+            return;
+        }
+
         if (this._firstPoint === null) {
             this._firstPoint = ev.point.clone();
             this._previewSegmentGroup = buildSegmentGroup(this._firstPoint.clone(), this._firstPoint.clone(), {
@@ -358,9 +513,16 @@ export class RulerOverlayTool extends ToolBase {
             });
             this.drawingGroup.removeChildren();
             this.drawingGroup.addChild(this._previewSegmentGroup);
-            const previewPath = this._previewSegmentGroup.children[SEGMENT_PATH];
-            if (previewPath) previewPath.selected = true;
             this._didDrag = false;
+            this._multiDragging = false;
+            this._syncCreatingToolDistances();
+            return;
+        }
+
+        if (this._drawMode === 'multi') {
+            if (this._multiDragging) return;
+            if (this._tryFinishMultiAtEndpoint(ev.point)) return;
+            this._appendMultiPreviewPoint(ev.point);
             return;
         }
 
@@ -380,15 +542,13 @@ export class RulerOverlayTool extends ToolBase {
             const seg = this._currentMeasurement.children[0];
             const path = getPathFromSegmentChild(seg);
             if (path && ol?.addClass) {
-                const imgPt = this._toImagePoint(ev.point);
-                const local = new paper.Point(imgPt.x, imgPt.y);
-                const tol = this.getTolerance(5, this._currentMeasurement);
-                const segHit = path.hitTest(local, { fill: false, stroke: false, segments: true, tolerance: tol });
+                const tol = this.getTolerance(5);
+                const segHit = path.hitTest(ev.point, { fill: false, stroke: false, segments: true, tolerance: tol });
                 if (segHit) {
                     ol.addClass('rectangle-tool-resize');
                     ol.removeClass('rectangle-tool-move');
                 } else {
-                    const strokeHit = path.hitTest(local, { fill: false, stroke: true, segments: false, tolerance: tol });
+                    const strokeHit = path.hitTest(ev.point, { fill: false, stroke: true, segments: false, tolerance: tol });
                     if (strokeHit) {
                         ol.addClass('rectangle-tool-move');
                         ol.removeClass('rectangle-tool-resize');
@@ -399,12 +559,8 @@ export class RulerOverlayTool extends ToolBase {
             }
         }
 
-        if (this._firstPoint && this._previewSegmentGroup) {
-            const path = this._previewSegmentGroup.children[SEGMENT_PATH];
-            const haloPath = this._previewSegmentGroup.children[SEGMENT_HALO];
-            if (path) path.segments[1].point = ev.point.clone();
-            if (haloPath?.segments?.length === 2) haloPath.segments[1].point = ev.point.clone();
-            this._refreshPreviewLabel(this._previewSegmentGroup);
+        if (this._firstPoint && this._previewSegmentGroup && !this._multiDragging) {
+            this._updatePreviewFreeEnd(ev.point);
         }
     }
 
@@ -416,10 +572,7 @@ export class RulerOverlayTool extends ToolBase {
             this._editPath.segments[this._editSegmentIndex].point = new paper.Point(imgPt.x, imgPt.y);
             const parent = this._editPath.parent;
             if (parent instanceof paper.Group) {
-                const haloPath = parent.children[SEGMENT_HALO];
-                if (haloPath instanceof paper.Path && haloPath.segments.length === this._editPath.segments.length) {
-                    haloPath.segments[this._editSegmentIndex].point = new paper.Point(imgPt.x, imgPt.y);
-                }
+                syncHaloToPath(parent.children[SEGMENT_HALO], this._editPath);
                 refreshSegmentLabel(parent, this._scale);
             }
             return;
@@ -435,24 +588,23 @@ export class RulerOverlayTool extends ToolBase {
             });
             const parent = this._editPath.parent;
             if (parent instanceof paper.Group) {
-                const haloPath = parent.children[SEGMENT_HALO];
-                if (haloPath instanceof paper.Path) {
-                    haloPath.segments.forEach((s, i) => {
-                        s.point = this._editPath.segments[i].point.clone();
-                    });
-                }
+                syncHaloToPath(parent.children[SEGMENT_HALO], this._editPath);
                 refreshSegmentLabel(parent, this._scale);
             }
             return;
         }
 
-        if (this._mode === 'creating' && this._firstPoint && this._previewSegmentGroup) {
+        if (this._drawMode === 'multi' && this._mode === 'creating' && this._previewSegmentGroup) {
+            this._multiDragging = true;
             this._didDrag = true;
-            const path = this._previewSegmentGroup.children[SEGMENT_PATH];
-            const haloPath = this._previewSegmentGroup.children[SEGMENT_HALO];
-            if (path) path.segments[1].point = ev.point.clone();
-            if (haloPath?.segments?.length === 2) haloPath.segments[1].point = ev.point.clone();
-            this._refreshPreviewLabel(this._previewSegmentGroup);
+            this._syncCreatingToolDistances();
+            this._appendMultiPreviewPoint(ev.point);
+            return;
+        }
+
+        if (this._drawMode === 'linear' && this._mode === 'creating' && this._firstPoint && this._previewSegmentGroup) {
+            this._didDrag = true;
+            this._updatePreviewFreeEnd(ev.point);
         }
     }
 
@@ -467,8 +619,10 @@ export class RulerOverlayTool extends ToolBase {
             return;
         }
 
-        if (this._mode === 'creating' && this._didDrag && this._firstPoint) {
+        if (this._drawMode === 'linear' && this._mode === 'creating' && this._didDrag && this._firstPoint) {
             this._commitSegment(this._firstPoint, ev.point);
         }
+        this._didDrag = false;
+        this._multiDragging = false;
     }
 }

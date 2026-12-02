@@ -1,14 +1,14 @@
 {
   "name": "osd-paperjs-annotation",
   "description": "Annotation tools for OpenSeadragon using PaperJS",
-  "version": "0.7.8",
+  "version": "0.8.0",
   "files": [
     "dist",
     "src/js",
     "src/css"
   ],
   "scripts": {
-    "test": "node test/geojsonGeometryShape.test.mjs && node test/emptyGeometryExport.test.mjs && node test/paperItemShapeContractCore.test.mjs && node test/mpp.test.mjs && node test/rulerPhysicalScale.test.mjs && node test/numericInputStep.test.mjs && node test/scalebarGeometry.test.mjs && node test/overlayPointerRouter.test.mjs && node test/overlayDialog.test.mjs && node test/geojson-to-mesh.test.mjs && node test/index-buffers.test.mjs && node test/annotationToolPrimaryContact.test.mjs && node test/paperOverlayMultiTouchCapture.test.mjs",
+    "test": "node test/geojsonGeometryShape.test.mjs && node test/emptyGeometryExport.test.mjs && node test/paperItemShapeContractCore.test.mjs && node test/mpp.test.mjs && node test/rulerPhysicalScale.test.mjs && node test/numericInputStep.test.mjs && node test/scalebarGeometry.test.mjs && node test/overlayPointerRouter.test.mjs && node test/overlayDialog.test.mjs && node test/geojson-to-mesh.test.mjs && node test/index-buffers.test.mjs && node test/annotationToolPrimaryContact.test.mjs && node test/paperOverlayMultiTouchCapture.test.mjs && node test/paperBooleanScale.test.mjs",
     "generate-docs": "jsdoc -c ./jsdoc-config.json",
     "scope-css": "node scripts/scope-css.mjs",
     "build": "npm run scope-css && webpack && ! grep -q 'import\\.meta' dist/main.js || (echo 'dist/main.js must not contain import.meta' && exit 1) && ! grep -q '\\.osd-paperjs-annotation \\.osd-paperjs-annotation' dist/main.js || (echo 'dist/main.js: double scope prefix detected' && exit 1)",
@@ -27,7 +27,7 @@
   "main": "dist/main.js",
   "homepage": "https://github.com/pearcetm/osd-paperjs-annotation",
   "dependencies": {
-    "paper": "0.12.17"
+    "paper": "0.17.0"
   },
   "devDependencies": {
     "@fortawesome/fontawesome-free": "6.5.1",

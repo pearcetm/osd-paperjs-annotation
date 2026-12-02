@@ -132,8 +132,8 @@ class PointTextTool extends AnnotationUITool{
         if(this.itemToCreate) this.clearOverlayCursorOwnedClasses();
     }
     onMouseMove(ev){
-        this.cursor.position = ev.original.point;
-        if(this.item.hitTest(ev.point)){ // for some reason hit-testing needs to be done in transformed coordinates not original
+        this.cursor.position = ev.point;
+        if(this.item.hitTest(ev.point)){
             this.project.overlay.addClass('point-tool-grab');
         }
         else{
@@ -145,13 +145,13 @@ class PointTextTool extends AnnotationUITool{
             this.itemToCreate.initializeGeoJSONFeature('Point','PointText');
             this.refreshItems();
             this.item.children[1].content = this.toolbarControl.getValue();
-            this.item.position=ev.point;
+            this.item.position=this.toLayerPoint(ev.point);
             this.cursor.visible=false;
             this.toolbarControl.updateInstructions('Point:PointText');
             if (this.item) this.emitItemEvent('item-created', { item: this.item, tool: this });
         }
         else{
-            if(this.item && this.item.hitTest(ev.point)){ // for some reason hit-testing needs to be done in transformed coordinates not original
+            if(this.item && this.item.hitTest(ev.point)){
                 this.dragging=true;
                 this.project.overlay.addClass('point-tool-grabbing')
             }
@@ -159,7 +159,7 @@ class PointTextTool extends AnnotationUITool{
     }
     onMouseDrag=function(ev){
         if(this.dragging){
-            this.item && (this.item.position = this.item.position.add(ev.delta))
+            this.item && (this.item.position = this.item.position.add(this.toLayerDelta(ev.point, ev.delta)))
         }
     }
     onMouseUp(){

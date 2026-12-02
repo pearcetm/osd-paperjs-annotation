@@ -12,10 +12,16 @@ export function buildMeasurementsDialogHTML() {
     return `<div class="measurements-overlay-dialog ${OVERLAY_DIALOG_CLASS} hidden" role="dialog" aria-label="Measurements">
         <div class="mo-row mo-ruler-row">
             <span class="mo-section-label">Ruler</span>
-            <button type="button" class="mo-primary mo-new">New</button>
-            <button type="button" class="mo-primary mo-cancel hidden">Cancel</button>
-            <button type="button" class="mo-primary mo-done hidden">Done</button>
-            <button type="button" class="mo-clear" disabled>Clear</button>
+            <div class="mo-draw-mode-toggle" role="group" aria-label="Ruler draw mode">
+                <button type="button" class="mo-icon-btn mo-draw-linear active" data-mode="linear" aria-pressed="true" title="Linear" aria-label="Linear"></button>
+                <button type="button" class="mo-icon-btn mo-draw-curve" data-mode="multi" aria-pressed="false" title="Curve" aria-label="Curve"></button>
+            </div>
+            <div class="mo-ruler-actions mo-state-idle">
+                <button type="button" class="mo-primary mo-new">New</button>
+                <button type="button" class="mo-primary mo-cancel mo-reserve-hidden" aria-hidden="true" tabindex="-1">Cancel</button>
+                <button type="button" class="mo-primary mo-done mo-reserve-hidden" aria-hidden="true" tabindex="-1">Done</button>
+                <button type="button" class="mo-clear" disabled>Clear</button>
+            </div>
             <span class="mo-spacer"></span>
             <button type="button" class="mo-icon-btn mo-close" aria-label="Close" title="Close">×</button>
         </div>
@@ -94,7 +100,7 @@ const DIALOG_CSS = `
     box-sizing: border-box;
     width: max-content;
     min-width: 12.5rem;
-    max-width: min(280px, calc(100% - 16px));
+    max-width: min(300px, calc(100% - 16px));
     background: #fff;
     color: #111;
     border: 1px solid rgba(0,0,0,0.14);
@@ -112,8 +118,11 @@ const DIALOG_CSS = `
 .measurements-overlay-dialog .mo-row {
     display: flex;
     align-items: center;
-    gap: 8px;
+    gap: 6px;
     flex-wrap: nowrap;
+}
+.measurements-overlay-dialog .mo-ruler-row {
+    gap: 5px;
 }
 .measurements-overlay-dialog .mo-section-label {
     font-size: 11px;
@@ -142,13 +151,40 @@ const DIALOG_CSS = `
     color: #fff;
     border-color: #111;
 }
-.measurements-overlay-dialog .mo-new,
-.measurements-overlay-dialog .mo-cancel,
-.measurements-overlay-dialog .mo-done {
-    width: 4.75rem;
-    min-width: 4.75rem;
+/* Two equal slots: idle New|Clear, creating Cancel|Done, modifying Done|Clear.
+   Fixed tracks + always-assigned columns so hidden Done cannot auto-place a 3rd column. */
+.measurements-overlay-dialog .mo-ruler-actions {
+    display: grid;
+    grid-template-columns: 4.25rem 4.25rem;
+    gap: 5px;
+    align-items: center;
+    flex: 0 0 auto;
+}
+.measurements-overlay-dialog .mo-ruler-actions .mo-new,
+.measurements-overlay-dialog .mo-ruler-actions .mo-cancel,
+.measurements-overlay-dialog .mo-ruler-actions .mo-done,
+.measurements-overlay-dialog .mo-ruler-actions .mo-clear {
+    grid-row: 1;
+    width: 100%;
+    min-width: 0;
+    padding: 5px 6px;
     box-sizing: border-box;
     text-align: center;
+}
+.measurements-overlay-dialog .mo-ruler-actions .mo-new,
+.measurements-overlay-dialog .mo-ruler-actions .mo-cancel {
+    grid-column: 1;
+}
+.measurements-overlay-dialog .mo-ruler-actions .mo-clear,
+.measurements-overlay-dialog .mo-ruler-actions .mo-done {
+    grid-column: 2;
+}
+.measurements-overlay-dialog .mo-ruler-actions.mo-state-modifying .mo-done {
+    grid-column: 1;
+}
+.measurements-overlay-dialog .mo-reserve-hidden {
+    visibility: hidden;
+    pointer-events: none;
 }
 .measurements-overlay-dialog button.mo-primary:hover:not(:disabled) {
     background: #000;
@@ -191,6 +227,42 @@ const DIALOG_CSS = `
     cursor: pointer;
     user-select: none;
     margin: 0;
+}
+.measurements-overlay-dialog .mo-draw-mode-toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    flex: 0 0 auto;
+    padding: 1px;
+    border: 1px solid rgba(0,0,0,0.18);
+    border-radius: 8px;
+    background: #f0f0f0;
+}
+.measurements-overlay-dialog .mo-draw-mode-toggle .mo-icon-btn {
+    min-width: 1.4rem;
+    min-height: 1.4rem;
+    padding: 2px;
+    border-radius: 6px;
+    color: #666;
+    background: transparent;
+}
+.measurements-overlay-dialog .mo-draw-mode-toggle .mo-icon-btn.active,
+.measurements-overlay-dialog .mo-draw-mode-toggle .mo-icon-btn[aria-pressed="true"] {
+    background: #111;
+    color: #fff;
+    box-shadow: none;
+}
+.measurements-overlay-dialog .mo-draw-mode-toggle .mo-icon-btn:hover:not(:disabled):not(.active):not([aria-pressed="true"]) {
+    background: #e4e4e4;
+    color: #111;
+}
+.measurements-overlay-dialog .mo-draw-mode-toggle .mo-icon-btn:disabled {
+    opacity: 1;
+    cursor: default;
+}
+.measurements-overlay-dialog .mo-draw-mode-toggle.mo-mode-locked {
+    border-style: dashed;
+    pointer-events: none;
 }
 .measurements-overlay-dialog .mo-unit-select {
     width: 4.25rem;

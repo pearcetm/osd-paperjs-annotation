@@ -106,7 +106,7 @@ class PointTool extends AnnotationUITool{
     }
     
     onMouseMove(ev){
-        this.cursor.position = ev.original.point;
+        this.cursor.position = ev.point;
         if(this.item.hitTest(ev.point)){
             this.project.overlay.addClass('point-tool-grab');
         }
@@ -119,7 +119,7 @@ class PointTool extends AnnotationUITool{
         if(this.itemToCreate){
             this.itemToCreate.initializeGeoJSONFeature('Point');
             this.refreshItems();
-            this.item.position=ev.point;
+            this.item.position=this.toLayerPoint(ev.point);
             this.cursor.visible=false;
             this.toolbarControl.updateInstructions('Point');
             if (this.item) this.emitItemEvent('item-created', { item: this.item, tool: this });
@@ -133,7 +133,7 @@ class PointTool extends AnnotationUITool{
     
     onMouseDrag(ev){
         if(this.dragging){
-            this.item && (this.item.position = this.item.position.add(ev.delta))
+            this.item && (this.item.position = this.item.position.add(this.toLayerDelta(ev.point, ev.delta)))
         }
     }
     

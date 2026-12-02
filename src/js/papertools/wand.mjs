@@ -174,11 +174,11 @@ class WandTool extends AnnotationUITool{
     onMouseDown(ev){
         this.startThreshold=this.threshold;
         this.imageData.dragStartMask = this.imageData.binaryMask;
-        this.applyMagicWand(ev.original.point);
+        this.applyMagicWand(ev.point);
         this.colorPicker.element.visible=false;     
     }
     onMouseDrag(ev){
-        let delta = ev.original.point.subtract(ev.original.downPoint).multiply(this.project.getZoom());
+        let delta = ev.point.subtract(ev.downPoint).multiply(this.project.getZoom());
         if(this.reduceMode) delta = delta.multiply(-1); //invert effect of dragging when in reduce mode for more intuitive user experience
         let s=Math.round((delta.x+delta.y*-1)/2);
         const next = Math.min(Math.max(this.startThreshold+s, this.minThreshold), this.maxThreshold);
@@ -187,16 +187,16 @@ class WandTool extends AnnotationUITool{
             return;
         }
         this.setThreshold(next);
-        this.applyMagicWand(ev.original.downPoint);
+        this.applyMagicWand(ev.downPoint);
     }
     onMouseMove(ev){
-        this.colorPicker.updatePosition(ev.original.point);
+        this.colorPicker.updatePosition(ev.point);
     }
     onMouseUp(ev){
         this.colorPicker.element.visible=true;
         this.colorPicker.element.bringToFront();
         // colorPicker.position=ev.point;
-        this.colorPicker.updatePosition(ev.original.point);
+        this.colorPicker.updatePosition(ev.point);
     }
 
 
