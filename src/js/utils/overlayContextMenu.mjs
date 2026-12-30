@@ -15,83 +15,116 @@ const ROW_CSS =
     'display:block;width:100%;text-align:left;padding:8px 12px;border:none;background:transparent;' +
     'cursor:pointer;font:inherit;color:#111;';
 
+const TITLE_CSS =
+    'padding:6px 12px 2px 12px;color:rgba(0,0,0,0.60);font:600 11px system-ui,-apple-system,sans-serif;';
+
+const DETAILS_CSS =
+    'padding:6px 12px;color:rgba(0,0,0,0.70);font:12px system-ui,-apple-system,sans-serif;' +
+    'line-height:1.25;white-space:pre-line;';
+
+const SEPARATOR_CSS = 'height:1px;background:rgba(0,0,0,0.08);margin:4px 0;';
+
+const DANGER_COLOR = '#b42318';
+
 /** @type {null | (() => void)} */
 let activeDismiss = null;
 
 /**
- * Dismiss any open overlay context menu created by this helper.
+ * @typedef {object} OverlayContextMenuItem
+ * @property {string} label
+ * @property {() => void} [onClick] Required unless `disabled`
+ * @property {boolean} [disabled]
+ * @property {boolean} [danger] Style as a destructive action
  */
-export function dismissOverlayContextMenu() {
-    if (activeDismiss) {
-        activeDismiss();
-    }
+
+/**
+ * @typedef {object} OverlayContextMenuGroup
+ * @property {string} [title] Shown only when there is more than one group
+ * @property {string} [details] Read-only text above the items; newlines are kept
+ * @property {OverlayContextMenuItem[]} items
+ */
+
+function makeText(text, css) {
+    const el = document.createElement('div');
+    el.textContent = text;
+    el.style.cssText = css;
+    return el;
+}
+
+function makeSeparator() {
+    const el = document.createElement('div');
+    el.setAttribute('role', 'separator');
+    el.style.cssText = SEPARATOR_CSS;
+    return el;
 }
 
 /**
- * @typedef {object} OverlayContextMenuItem
- * @property {string} label
- * @property {() => void} onClick
+ * @param {OverlayContextMenuItem} item
+ * @param {() => void} dismiss
  */
+function makeItem(item, dismiss) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.setAttribute('role', 'menuitem');
+    btn.textContent = item.label;
+    btn.style.cssText = ROW_CSS;
+    if (item.danger) btn.style.color = DANGER_COLOR;
+    if (item.disabled) {
+        btn.disabled = true;
+        btn.style.opacity = '0.45';
+        btn.style.cursor = 'default';
+        return btn;
+    }
+    btn.addEventListener('mouseenter', () => {
+        btn.style.background = 'rgba(0,0,0,0.06)';
+    });
+    btn.addEventListener('mouseleave', () => {
+        btn.style.background = 'transparent';
+    });
+    btn.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        dismiss();
+        item.onClick();
+    });
+    return btn;
+}
 
 /**
- * Open a fixed-position context menu at the cursor.
+ * Open a fixed-position context menu at the cursor. Only one is open at a time.
  *
  * @param {object} opts
  * @param {number} opts.clientX
  * @param {number} opts.clientY
- * @param {OverlayContextMenuItem[]} opts.items
+ * @param {OverlayContextMenuGroup[]} opts.groups
  * @param {OpenSeadragon.Viewer} [opts.viewer] Used for scroll-dismiss on viewer.container
- * @param {string|HTMLElement|null} [opts.header] Optional non-interactive header above items
  * @returns {() => void} dismiss function
  */
-export function openOverlayContextMenu({ clientX, clientY, items, viewer = null, header = null }) {
-    dismissOverlayContextMenu();
+export function openOverlayContextMenu({ clientX, clientY, groups, viewer = null }) {
+    activeDismiss?.();
 
     const wrap = document.createElement('div');
     wrap.className = MENU_CLASS;
     wrap.setAttribute('role', 'menu');
     wrap.style.cssText = MENU_CSS;
 
-    if (header) {
-        let headerEl;
-        if (typeof header === 'string') {
-            headerEl = document.createElement('div');
-            headerEl.textContent = header;
-            headerEl.style.cssText =
-                'padding:8px 12px 6px 12px;color:rgba(0,0,0,0.70);font:12px system-ui,-apple-system,sans-serif;line-height:1.25;white-space:pre-line;';
-        } else {
-            headerEl = header;
+    groups.forEach((group, index) => {
+        const showTitle = groups.length > 1 && !!group.title;
+        if (index > 0) wrap.appendChild(makeSeparator());
+
+        const section = document.createElement('div');
+        section.setAttribute('role', 'group');
+        if (group.title) section.setAttribute('aria-label', group.title);
+        if (showTitle) section.appendChild(makeText(group.title, TITLE_CSS));
+        if (group.details) {
+            section.appendChild(makeText(group.details, DETAILS_CSS));
+            if (!showTitle) section.appendChild(makeSeparator());
         }
-        wrap.appendChild(headerEl);
-        const sep = document.createElement('div');
-        sep.style.cssText = 'height:1px;background:rgba(0,0,0,0.08);margin:4px 0;';
-        wrap.appendChild(sep);
-    }
-
-    const hoverOn = (b) => {
-        b.style.background = 'rgba(0,0,0,0.06)';
-    };
-    const hoverOff = (b) => {
-        b.style.background = 'transparent';
-    };
-
-    for (const item of items || []) {
-        if (!item?.label || typeof item.onClick !== 'function') continue;
-        const btn = document.createElement('button');
-        btn.type = 'button';
-        btn.setAttribute('role', 'menuitem');
-        btn.textContent = item.label;
-        btn.style.cssText = ROW_CSS;
-        btn.addEventListener('mouseenter', () => hoverOn(btn));
-        btn.addEventListener('mouseleave', () => hoverOff(btn));
-        btn.addEventListener('click', (e) => {
-            e.preventDefault();
-            e.stopPropagation();
-            dismiss();
-            item.onClick();
-        });
-        wrap.appendChild(btn);
-    }
+        for (const item of group.items) {
+            section.appendChild(makeItem(item, () => dismiss()));
+        }
+        wrap.appendChild(section);
+    });
 
     document.body.appendChild(wrap);
 

@@ -21,12 +21,7 @@ import {
     OVERLAY_DIALOG_CARD_CLASS,
     OVERLAY_DIALOG_CLASS,
 } from '../../utils/overlayDialog.mjs';
-import { dismissOverlayContextMenu, openOverlayContextMenu } from '../../utils/overlayContextMenu.mjs';
-import {
-    getOverlayPointerRouter,
-    OVERLAY_POINTER_CLAIM,
-    OVERLAY_POINTER_MISS,
-} from '../overlay-pointer-router.mjs';
+import { getOverlayPointerRouter } from '../overlay-pointer-router.mjs';
 
 /**
  * @param {paper.PaperScope} paperScope
@@ -95,15 +90,15 @@ class FieldOfViewOverlay extends ViewerOverlayBase {
 
         this._makeDialog();
 
-        this._unregisterContextMenu = getOverlayPointerRouter(viewer).register(
-            this.overlay,
-            'contextmenu',
-            (ev) => this._offerFovContextMenu(ev),
+        const pointerRouter = getOverlayPointerRouter(viewer);
+        this._unregisterContextMenu = pointerRouter.registerContextMenu(
+            (location) => this._contextMenuAt(location),
+            { overlay: this.overlay },
         );
         this.viewer.addOnceHandler('destroy', () => {
             this._unregisterContextMenu?.();
             this._unregisterContextMenu = null;
-            dismissOverlayContextMenu();
+            pointerRouter.dismissContextMenu();
         });
 
         this._autoRegister();
@@ -239,11 +234,11 @@ class FieldOfViewOverlay extends ViewerOverlayBase {
     }
 
     /**
-     * @param {number} clientX
-     * @param {number} clientY
+     * Diameter and area of a placed ring, one per line.
      * @param {paper.Item} ringGroup
+     * @returns {string}
      */
-    _openFovContextMenu(clientX, clientY, ringGroup) {
+    _describeRing(ringGroup) {
         const fmt = (n, digits = 6) => {
             const x = Number(n);
             if (!Number.isFinite(x)) return '';
@@ -266,46 +261,41 @@ class FieldOfViewOverlay extends ViewerOverlayBase {
             lines.push(`Diameter: ${fmt(dPx, 2)} px`);
         }
 
-        openOverlayContextMenu({
-            clientX,
-            clientY,
-            viewer: this.viewer,
-            header: lines.length ? lines.join('\n') : null,
+        return lines.join('\n');
+    }
+
+    /**
+     * @param {import('../overlay-pointer-router.mjs').ContextMenuLocation} location
+     * @returns {import('../overlay-pointer-router.mjs').ContextMenuContribution|null}
+     */
+    _contextMenuAt({ clientX, clientY }) {
+        const view = this.overlay.paperScope.view;
+        const rect = view.element.getBoundingClientRect();
+        const pt = view.viewToProject(new paper.Point(clientX - rect.left, clientY - rect.top));
+        const ring = this.hitTestFovRingAtProjectPoint(pt);
+        if (!ring) return null;
+
+        return {
+            title: 'Field of view',
+            details: this._describeRing(ring),
             items: [
                 {
                     label: 'Delete this field of view',
+                    danger: true,
                     onClick: () => {
-                        ringGroup.remove();
+                        ring.remove();
                         this.notifyFovRingGeometryChanged();
                     },
                 },
                 {
                     label: 'Delete all',
+                    danger: true,
                     onClick: () => {
                         this.clearAllDroppedFieldOfViews();
                     },
                 },
             ],
-        });
-    }
-
-    /**
-     * @param {MouseEvent} ev
-     */
-    _offerFovContextMenu(ev) {
-        dismissOverlayContextMenu();
-
-        const view = this.overlay.paperScope.view;
-        const viewEl = view.element;
-        const br = viewEl.getBoundingClientRect();
-        const ox = ev.clientX - br.left;
-        const oy = ev.clientY - br.top;
-        const pt = view.viewToProject(new paper.Point(ox, oy));
-        const ring = this.hitTestFovRingAtProjectPoint(pt);
-        if (!ring) return OVERLAY_POINTER_MISS;
-
-        this._openFovContextMenu(ev.clientX, ev.clientY, ring);
-        return OVERLAY_POINTER_CLAIM;
+        };
     }
 
     /**

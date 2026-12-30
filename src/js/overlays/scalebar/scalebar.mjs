@@ -10,13 +10,8 @@ import { OpenSeadragon } from '../../osd-loader.mjs';
 import { PaperOverlay } from '../../paper-overlay.mjs';
 import { paper } from '../../paperjs.mjs';
 import { mppFromActiveViewerImage } from '../../utils/mpp.mjs';
-import { dismissOverlayContextMenu, openOverlayContextMenu } from '../../utils/overlayContextMenu.mjs';
 import { ViewerOverlayBase } from '../base.mjs';
-import {
-    getOverlayPointerRouter,
-    OVERLAY_POINTER_CLAIM,
-    OVERLAY_POINTER_MISS,
-} from '../overlay-pointer-router.mjs';
+import { getOverlayPointerRouter } from '../overlay-pointer-router.mjs';
 import {
     bottomRightBarRect,
     computeSmartScalebarLengthUm,
@@ -79,10 +74,10 @@ class ScalebarOverlay extends ViewerOverlayBase {
         viewer.world?.addHandler?.('add-item', this._onWorldChange);
         viewer.world?.addHandler?.('remove-item', this._onWorldChange);
 
-        this._unregisterContextMenu = getOverlayPointerRouter(viewer).register(
-            this.overlay,
-            'contextmenu',
-            (ev) => this._offerContextMenu(ev),
+        this._pointerRouter = getOverlayPointerRouter(viewer);
+        this._unregisterContextMenu = this._pointerRouter.registerContextMenu(
+            (location) => this._contextMenuAt(location),
+            { overlay: this.overlay },
         );
 
         if (opts.startIn === 'showing') {
@@ -101,7 +96,7 @@ class ScalebarOverlay extends ViewerOverlayBase {
      * Hide the scalebar chrome.
      */
     deactivate() {
-        dismissOverlayContextMenu();
+        this._pointerRouter.dismissContextMenu();
         this._setActive(false);
         this._setState('inactive');
         this._host?.onScalebarVisibilityChange?.();
@@ -149,30 +144,29 @@ class ScalebarOverlay extends ViewerOverlayBase {
     }
 
     /**
-     * Open a cursor-local menu when the right-click lands on the bar; otherwise ignore.
-     * @param {MouseEvent} ev
+     * Contribute menu items when the location is on the bar.
+     * @param {import('../overlay-pointer-router.mjs').ContextMenuLocation} location
+     * @returns {import('../overlay-pointer-router.mjs').ContextMenuContribution|null}
      */
-    _offerContextMenu(ev) {
+    _contextMenuAt({ clientX, clientY }) {
         if (this._destroyed || !this._active || !this._group?.visible || !this._host) {
-            return OVERLAY_POINTER_MISS;
+            return null;
         }
 
         const view = this.overlay.paperScope.view;
         const viewEl = view.element;
         const rect = viewEl.getBoundingClientRect();
-        const point = view.viewToProject(new paper.Point(ev.clientX - rect.left, ev.clientY - rect.top));
+        const point = view.viewToProject(new paper.Point(clientX - rect.left, clientY - rect.top));
         const hit = this._group.hitTest(point, {
             fill: true,
             stroke: true,
             tolerance: 4 / (view.getZoom() || 1),
         });
-        if (!hit) return OVERLAY_POINTER_MISS;
+        if (!hit) return null;
 
         const panelOpen = !!this._host.isPanelOpen?.();
-        openOverlayContextMenu({
-            clientX: ev.clientX,
-            clientY: ev.clientY,
-            viewer: this.viewer,
+        return {
+            title: 'Scalebar',
             items: [
                 {
                     label: panelOpen ? 'Close Measurements' : 'Open Measurements',
@@ -186,8 +180,7 @@ class ScalebarOverlay extends ViewerOverlayBase {
                     onClick: () => this.setVisible(false),
                 },
             ],
-        });
-        return OVERLAY_POINTER_CLAIM;
+        };
     }
 
     /**
@@ -223,7 +216,7 @@ class ScalebarOverlay extends ViewerOverlayBase {
         this.viewer.world?.removeHandler?.('remove-item', this._onWorldChange);
         this._unregisterContextMenu?.();
         this._unregisterContextMenu = null;
-        dismissOverlayContextMenu();
+        this._pointerRouter.dismissContextMenu();
 
         if (this._group) {
             this._group.remove();

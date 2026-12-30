@@ -10,7 +10,6 @@ import { PaperOverlay } from '../../paper-overlay.mjs';
 import { paper } from '../../paperjs.mjs';
 import { nativeEventIsPrimaryDownOrUp } from '../../papertools/primaryContact.mjs';
 import { mppFromActiveViewerImage } from '../../utils/mpp.mjs';
-import { dismissOverlayContextMenu, openOverlayContextMenu } from '../../utils/overlayContextMenu.mjs';
 import { ViewerOverlayBase } from '../base.mjs';
 import {
     getOverlayPointerRouter,
@@ -68,14 +67,13 @@ class RulerOverlay extends ViewerOverlayBase {
         /** @type {number} Max decimal places for ruler labels */
         this._decimals = 2;
 
-        const pointerRouter = getOverlayPointerRouter(viewer);
-        this._unregisterContextMenu = pointerRouter.register(
-            this.overlay,
-            'contextmenu',
-            (ev) => this._offerContextMenu(ev),
+        this._pointerRouter = getOverlayPointerRouter(viewer);
+        this._unregisterContextMenu = this._pointerRouter.registerContextMenu(
+            (location) => this._contextMenuAt(location),
+            { overlay: this.overlay },
         );
         // Idle + panel open: pointer-events are off so pan/zoom works; hit-to-edit via router.
-        this._unregisterIdleSelect = pointerRouter.register(
+        this._unregisterIdleSelect = this._pointerRouter.register(
             this.overlay,
             'pointerdown',
             (ev) => this._offerIdleSelect(ev),
@@ -110,7 +108,7 @@ class RulerOverlay extends ViewerOverlayBase {
         if (this._state === 'measuring') {
             this.finishMeasuring();
         }
-        dismissOverlayContextMenu();
+        this._pointerRouter.dismissContextMenu();
         this._endInteractionCapture();
         this._setActive(false);
         this._setState('inactive');
@@ -316,6 +314,7 @@ class RulerOverlay extends ViewerOverlayBase {
         this._host?.onRulerStateChange?.(next);
     }
 
+    /** @param {{ clientX: number, clientY: number }} ev */
     _projectPointFromClientEvent(ev) {
         const view = this.overlay.paperScope.view;
         const viewEl = view.element;
@@ -343,17 +342,19 @@ class RulerOverlay extends ViewerOverlayBase {
         return OVERLAY_POINTER_CLAIM;
     }
 
-    _offerContextMenu(ev) {
-        if (this._destroyed) return OVERLAY_POINTER_MISS;
+    /**
+     * @param {import('../overlay-pointer-router.mjs').ContextMenuLocation} location
+     * @returns {import('../overlay-pointer-router.mjs').ContextMenuContribution|null}
+     */
+    _contextMenuAt(location) {
+        if (this._destroyed) return null;
 
-        const pt = this._projectPointFromClientEvent(ev);
+        const pt = this._projectPointFromClientEvent(location);
         const measurement = this.tool.hitTestMeasurementAtProjectPoint(pt);
-        if (!measurement) return OVERLAY_POINTER_MISS;
+        if (!measurement) return null;
 
-        openOverlayContextMenu({
-            clientX: ev.clientX,
-            clientY: ev.clientY,
-            viewer: this.viewer,
+        return {
+            title: 'Measurement',
             items: [
                 {
                     label: 'Modify',
@@ -364,6 +365,7 @@ class RulerOverlay extends ViewerOverlayBase {
                 },
                 {
                     label: 'Delete',
+                    danger: true,
                     onClick: () => {
                         if (this.tool.getCurrentMeasurement() === measurement) {
                             this.finishMeasuring();
@@ -373,8 +375,7 @@ class RulerOverlay extends ViewerOverlayBase {
                     },
                 },
             ],
-        });
-        return OVERLAY_POINTER_CLAIM;
+        };
     }
 
     destroy() {
@@ -388,7 +389,7 @@ class RulerOverlay extends ViewerOverlayBase {
         this._unregisterContextMenu = null;
         this._unregisterIdleSelect?.();
         this._unregisterIdleSelect = null;
-        dismissOverlayContextMenu();
+        this._pointerRouter.dismissContextMenu();
         this._endInteractionCapture();
 
         try {

@@ -6,6 +6,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-30
+
+### Added
+
+- Shared right-click menu. `getOverlayPointerRouter(viewer).registerContextMenu(provider, { overlay })` lets overlays and host pages add items for whatever is at the clicked location; all contributions open together as one grouped menu. Items for objects under the cursor come first, front to back, followed by actions for the location itself (`kind: 'place'`).
+- `openContextMenu({ clientX, clientY })` and `dismissContextMenu()` on the router, so hosts can open the same menu from code (for example after a long-press).
+- Menu items can be `disabled` or styled as destructive with `danger`.
+- `demo/contextmenu.html`.
+
+### Changed
+
+- Measurement, field of view and scalebar right-click menus now use the shared menu, so overlapping items appear together instead of only the front-most overlay's.
+- Existing `register(overlay, 'contextmenu', ...)` handlers still work: they run first, and claiming the event prevents the shared menu from opening.
+
 ## [0.8.0] - 2026-12-01
 
 ### Added

@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Shared right-click menu demo</title>
+    <script type="text/javascript" src="./openseadragon/openseadragon.min.js"></script>
+    <script type="text/javascript" src="https://cdnjs.cloudflare.com/ajax/libs/paper.js/0.17.0/paper-full.js"></script>
+    <script type="module" src="./contextmenu.mjs"></script>
+    <link rel="stylesheet" href="./demo.css">
+</head>
+<body>
+    <div class="content">
+        <div class="demo">
+            <h3>Shared right-click menu</h3>
+            <p>
+                Every overlay adds its own items for whatever is under the cursor, and they open together as one menu.
+                The image scale here is made up so that the measurement tools have units to show.
+            </p>
+            <ul>
+                <li>Right-click the image: <strong>Add marker here</strong>, supplied by this page.</li>
+                <li>Add a marker, then right-click it: the marker's items come first, then the location's.</li>
+                <li>Draw a measurement or place a field of view across a marker, then right-click where they meet.</li>
+                <li>Right-click the scalebar in the bottom-right corner.</li>
+                <li>Untick the box below, then right-click an empty spot: the browser's own menu appears.</li>
+            </ul>
+            <p>
+                <label><input type="checkbox" id="cm-place-actions" checked> Offer "Add marker here"</label>
+            </p>
+            <pre class="code-snippet"><code>const router = getOverlayPointerRouter(viewer);
+const unregister = router.registerContextMenu(({ clientX, clientY }) =&gt; ({
+    title: 'This location',
+    kind: 'place',
+    items: [{ label: 'Add marker here', onClick: () =&gt; addMarker(clientX, clientY) }],
+}));</code></pre>
+            <div id="contextmenu-viewer" class="viewer"></div>
+        </div>
+    </div>
+</body>
+</html>
